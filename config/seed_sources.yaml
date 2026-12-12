@@ -61,8 +61,45 @@ university_programmes:
   - title: CERN Openlab Summer Student Programme
     url: https://openlab.cern/education
     discipline: Computer Science
+    disciplines: ["Computer Science", "Physics"]
     country: Switzerland
     region: Europe
+  - title: NASA Internship Programs
+    url: https://www.nasa.gov/learning-resources/internship-programs/
+    discipline: Aerospace Engineering
+    disciplines: ["Aerospace Engineering", "Mechanical Engineering", "Robotics"]
+    country: United States
+    region: North America
+  - title: Cold Spring Harbor Laboratory Undergraduate Research Program (URP)
+    url: https://www.cshl.edu/education/undergraduate-research-program/
+    discipline: Life Sciences
+    disciplines: ["Life Sciences", "Biology", "Biotechnology"]
+    country: United States
+    region: North America
+  - title: WHOI Summer Student Fellowship
+    url: https://www.whoi.edu/what-we-do/educate/undergraduate-programs/summer-student-fellowship/
+    discipline: Energy and Environmental Engineering
+    disciplines: ["Energy and Environmental Engineering", "Mechanical Engineering", "Life Sciences"]
+    country: United States
+    region: North America
+  - title: NREL Internships
+    url: https://www.nrel.gov/careers/internships.html
+    discipline: Energy and Environmental Engineering
+    disciplines: ["Energy and Environmental Engineering", "Electrical and Computer Engineering", "Mechanical Engineering"]
+    country: United States
+    region: North America
+  - title: Santa Fe Institute Undergraduate Complexity Research (UCR)
+    url: https://www.santafe.edu/engage/learn/programs/undergraduate-complexity-research
+    discipline: Interdisciplinary Research
+    disciplines: ["Interdisciplinary Research", "Economics and Social Sciences", "Computer Science"]
+    country: United States
+    region: North America
+  - title: NBER Research Assistant Positions
+    url: https://www.nber.org/research-assistants
+    discipline: Economics and Social Sciences
+    disciplines: ["Economics and Social Sciences"]
+    country: United States
+    region: North America
 
 laboratory_pages:
   - title: MIT CSAIL Research
@@ -92,6 +129,25 @@ laboratory_pages:
     region: Europe
   - title: Wyss Institute for Biologically Inspired Engineering
     url: https://wyss.harvard.edu/
-    discipline: Biomedical Engineering
+    discipline: Life Sciences
+    disciplines: ["Life Sciences", "Biomedical Engineering"]
     country: United States
     region: North America
+  - title: TU Delft Faculty of Aerospace Engineering Research
+    url: https://www.tudelft.nl/en/ae/research
+    discipline: Aerospace Engineering
+    disciplines: ["Aerospace Engineering", "Mechanical Engineering"]
+    country: Netherlands
+    region: Europe
+  - title: UC Berkeley EECS Research
+    url: https://eecs.berkeley.edu/research
+    discipline: Electrical and Computer Engineering
+    disciplines: ["Electrical and Computer Engineering", "Computer Science", "Artificial Intelligence"]
+    country: United States
+    region: North America
+  - title: ETH Zurich Energy Science Center
+    url: https://esc.ethz.ch/research.html
+    discipline: Energy and Environmental Engineering
+    disciplines: ["Energy and Environmental Engineering", "Electrical and Computer Engineering"]
+    country: Switzerland
+    region: Europe

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from src.collectors.base import CollectedArtifact
+from src.config import ProjectConfig
 from src.database.models import (
     ClaimStatus,
     ConfidenceLevel,
@@ -14,9 +15,155 @@ from src.database.models import (
     Professor,
     WorkArrangement,
 )
+from src.discovery.source_manager import canonicalize_url
 from src.extraction.evidence_extractor import extract_structured_evidence_fields
 from src.extraction.funding_extractor import extract_funding
 from src.extraction.profile_extractor import detect_pathway, extract_skills
+
+_DISCIPLINE_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "Mechanical Engineering": (
+        "mechanical engineering",
+        "thermodynamics",
+        "fluid mechanics",
+        "solid mechanics",
+        "mechatronics",
+        "heat transfer",
+    ),
+    "Aerospace Engineering": (
+        "aerospace",
+        "aeronautics",
+        "astronautics",
+        "propulsion",
+        "aerodynamics",
+        "orbital mechanics",
+        "spacecraft",
+    ),
+    "Electrical and Computer Engineering": (
+        "electrical engineering",
+        "computer engineering",
+        "vlsi",
+        "semiconductor",
+        "embedded systems",
+        "signal processing",
+        "photonics",
+        "microelectronics",
+    ),
+    "Computer Science": (
+        "computer science",
+        "distributed systems",
+        "algorithms",
+        "compilers",
+        "software engineering",
+        "cybersecurity",
+        "operating systems",
+    ),
+    "Artificial Intelligence": (
+        "artificial intelligence",
+        "machine learning",
+        "deep learning",
+        "natural language processing",
+        "computer vision",
+        "reinforcement learning",
+    ),
+    "Robotics": (
+        "robotics",
+        "autonomous systems",
+        "slam",
+        "legged locomotion",
+        "manipulation",
+        "control systems",
+    ),
+    "Energy and Environmental Engineering": (
+        "energy",
+        "renewable energy",
+        "solar",
+        "battery",
+        "climate",
+        "sustainability",
+        "environmental engineering",
+        "hydrology",
+        "ecology",
+    ),
+    "Life Sciences": (
+        "biology",
+        "biomedical",
+        "biotechnology",
+        "neuroscience",
+        "genomics",
+        "molecular",
+        "life sciences",
+        "bioinformatics",
+        "biosciences",
+    ),
+    "Physics": (
+        "physics",
+        "quantum",
+        "particle physics",
+        "astrophysics",
+        "condensed matter",
+        "high energy physics",
+    ),
+    "Economics and Social Sciences": (
+        "economics",
+        "econometrics",
+        "social science",
+        "public policy",
+        "political science",
+        "behavioral economics",
+        "development economics",
+    ),
+    "Materials Science": (
+        "materials science",
+        "nanomaterials",
+        "polymer",
+        "metallurgy",
+        "crystallography",
+    ),
+    "Mathematics": (
+        "mathematics",
+        "applied mathematics",
+        "statistics",
+        "stochastic",
+        "optimization",
+    ),
+    "Interdisciplinary Research": (
+        "interdisciplinary",
+        "multidisciplinary",
+        "all sciences",
+        "stem fields",
+    ),
+}
+
+
+def detect_disciplines(
+    text: str,
+    *,
+    seed_disciplines: list[str] | None = None,
+    config: ProjectConfig | None = None,
+) -> list[str]:
+    """Detect all relevant academic disciplines from text and seed metadata."""
+    detected: list[str] = []
+    for d in seed_disciplines or []:
+        cleaned = str(d).strip()
+        if cleaned and cleaned not in detected:
+            detected.append(cleaned)
+
+    lower = text.lower()
+    keyword_map: dict[str, tuple[str, ...]] = dict(_DISCIPLINE_KEYWORDS)
+    if config is not None:
+        for disc in config.disciplines.disciplines:
+            existing = keyword_map.get(disc.name, ())
+            merged = tuple(dict.fromkeys([*existing, *(kw.lower() for kw in disc.keywords)]))
+            keyword_map[disc.name] = merged
+
+    for disc_name, keywords in keyword_map.items():
+        if any(kw in lower for kw in keywords):
+            if disc_name not in detected:
+                detected.append(disc_name)
+
+    if not detected:
+        detected.append("Interdisciplinary Research")
+    return detected
 
 
 def extract_institutions(artifact: CollectedArtifact) -> list[Institution]:
@@ -100,14 +247,30 @@ def extract_opportunity(
     )
     app_deadline = deadline_match.group(1).strip() if deadline_match else None
 
+    seed_discs: list[str] = []
+    if seed.get("discipline"):
+        seed_discs.append(str(seed["discipline"]))
+    for d in seed.get("disciplines") or []:
+        if str(d) not in seed_discs:
+            seed_discs.append(str(d))
+    if not seed_discs and artifact.discipline:
+        seed_discs.append(artifact.discipline)
+    all_disciplines = detect_disciplines(text, seed_disciplines=seed_discs)
+    primary_discipline = all_disciplines[0]
+
+    canonical_src = canonicalize_url(artifact.source_url) if artifact.source_url else None
+    source_urls = [canonical_src] if canonical_src else []
+
     return Opportunity(
         institution_id=institution_id,
         title=seed.get("title") or artifact.title,
         programme_name=seed.get("title") or artifact.title,
-        discipline=artifact.discipline or seed.get("discipline") or "Interdisciplinary Research",
+        discipline=primary_discipline,
+        disciplines=all_disciplines,
         research_areas=artifact.raw_data.get("headings", [])[:5],
         description=artifact.supporting_text[:1000],
         official_url=artifact.source_url,
+        source_urls=source_urls,
         application_deadline=app_deadline,
         region=seed.get("region"),
         country=seed.get("country"),
@@ -138,6 +301,7 @@ def extract_opportunity(
             else None
         ),
         source_type="official",
+        first_discovered_at=artifact.retrieved_at,
         last_verified_at=artifact.retrieved_at,
         claim_status=ClaimStatus.CONFIRMED.value,
         confidence_score=0.88,

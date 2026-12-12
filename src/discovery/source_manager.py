@@ -339,9 +339,12 @@ class SourceManager:
         auth: tuple[str, str] | None = None,
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
-        """Perform a rate-limited POST request with retries and metrics."""
+        """Perform a rate-limited POST request with SSRF validation, retries, and metrics."""
         if not self.is_enabled(platform_key):
             raise RuntimeError(f"Platform '{platform_key}' is disabled in configuration.")
+
+        allow_mock = self.transport is not None
+        validated_url = validate_public_http_url(url, allow_unresolvable_mock=allow_mock)
 
         metrics = self._metrics_for(platform_key)
         last_exc: Exception | None = None
@@ -351,7 +354,12 @@ class SourceManager:
             metrics.requests_made += 1
             try:
                 response = self._client.post(
-                    url, data=data, json=json, auth=auth, headers=headers
+                    validated_url,
+                    data=data,
+                    json=json,
+                    auth=auth,
+                    headers=headers,
+                    follow_redirects=False,
                 )
             except httpx.HTTPError as exc:
                 last_exc = exc

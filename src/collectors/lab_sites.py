@@ -10,6 +10,7 @@ from src.collectors.base import BaseCollector, CollectedArtifact, CollectionBatc
 from src.collectors.html_utils import parse_public_html
 from src.collectors.university_sites import _load_seed_entries
 from src.discovery.query_generator import DiscoveryQuery
+from src.discovery.source_manager import canonicalize_url
 
 
 class LabSitesCollector(BaseCollector):
@@ -50,11 +51,11 @@ class LabSitesCollector(BaseCollector):
                     source_url=url,
                     title=entry.get("title") or parsed.title,
                     supporting_text=supporting,
-                    discipline=discipline or entry.get("discipline"),
+                    discipline=entry.get("discipline") or discipline,
                     artifact_kind="lab_page",
                     confidence_level="high",
                     verification_status="directly_verified",
-                    canonical_key=url,
+                    canonical_key=canonicalize_url(url),
                     raw_data={
                         "seed_metadata": entry,
                         "page_title": parsed.title,
@@ -85,6 +86,16 @@ class LabSitesCollector(BaseCollector):
         limit: int = 10,
     ) -> CollectionBatch:
         entries = _load_seed_entries(self.config.config_dir, "laboratory_pages")
+        if query.discipline:
+            q_disc = query.discipline.lower()
+            matching = [
+                e
+                for e in entries
+                if q_disc in " ".join([str(e.get("discipline", "")), *(str(d) for d in (e.get("disciplines") or []))]).lower()
+                or "interdisciplinary" in str(e.get("discipline", "")).lower()
+            ]
+            if matching:
+                entries = matching
         start = (max(1, page) - 1) * limit
         slice_entries = entries[start : start + limit]
         batch = self.collect_urls(slice_entries, discipline=query.discipline)

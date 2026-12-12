@@ -410,6 +410,7 @@ def create_app(
                 "title": o.title,
                 "programme_name": o.programme_name,
                 "discipline": o.discipline,
+                "disciplines": o.disciplines or [o.discipline],
                 "region": o.region,
                 "country": o.country,
                 "work_arrangement": o.work_arrangement.value,
@@ -418,6 +419,7 @@ def create_app(
                 "monthly_stipend": o.monthly_stipend,
                 "currency": o.currency,
                 "official_url": o.official_url,
+                "source_urls": o.source_urls or ([o.official_url] if o.official_url else []),
             }
             for o in opps
         ]

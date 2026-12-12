@@ -45,10 +45,10 @@ disciplines:
     keywords: ["biology", "molecular biology", "cell biology", "neuroscience", "genetics"]
   - key: environmental_science
     name: Environmental Science
-    keywords: ["environmental science", "climate modeling", "hydrology", "ecology", "sustainability"]
+    keywords: ["environmental science", "energy", "renewable energy", "climate modeling", "hydrology", "ecology", "sustainability"]
   - key: economics
     name: Economics
-    keywords: ["economics", "econometrics", "development economics", "macroeconomics", "behavioral economics"]
+    keywords: ["economics", "social science", "public policy", "econometrics", "development economics", "macroeconomics", "behavioral economics"]
   - key: interdisciplinary
     name: Interdisciplinary Research
     keywords: ["interdisciplinary", "computational science", "complex systems", "science policy", "bioinformatics"]

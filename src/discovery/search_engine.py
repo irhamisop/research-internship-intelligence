@@ -295,16 +295,17 @@ class DiscoveryEngine:
             saved_opp, opp_created = repo.upsert_opportunity(opp)
             if opp_created:
                 stats.opportunities_added += 1
-            _, ev_new = repo.add_evidence_if_new(
-                build_evidence(
-                    entity_type="opportunity",
-                    entity_id=saved_opp.id,
-                    field_name="funding_category",
-                    artifact=artifact,
+            for field_name in ("funding_category", "disciplines", "official_url"):
+                _, ev_new = repo.add_evidence_if_new(
+                    build_evidence(
+                        entity_type="opportunity",
+                        entity_id=saved_opp.id,
+                        field_name=field_name,
+                        artifact=artifact,
+                    )
                 )
-            )
-            if ev_new:
-                stats.evidence_added += 1
+                if ev_new:
+                    stats.evidence_added += 1
 
         # 3. Extract and upsert candidate profiles + research experiences
         for candidate, exp, link_key, link_url in extract_candidates_and_experiences(artifact):

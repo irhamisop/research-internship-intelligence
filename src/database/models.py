@@ -249,6 +249,9 @@ class ResearchJourney(Base):
     confidence_score: Mapped[float] = mapped_column(Float, default=0.5)
     application_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_type: Mapped[str] = mapped_column(String(32), default="official")
+    first_discovered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=utcnow
+    )
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_expired: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -343,9 +346,11 @@ class Opportunity(Base):
     title: Mapped[str] = mapped_column(String(255), index=True)
     programme_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     discipline: Mapped[str] = mapped_column(String(128), index=True)
+    disciplines: Mapped[list[str]] = mapped_column(JSON, default=list)
     research_areas: Mapped[list[str]] = mapped_column(JSON, default=list)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     official_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    source_urls: Mapped[list[str]] = mapped_column(JSON, default=list)
     application_deadline: Mapped[str | None] = mapped_column(String(128), nullable=True)
     required_documents: Mapped[list[str]] = mapped_column(JSON, default=list)
 
@@ -400,6 +405,9 @@ class Opportunity(Base):
     confidence_score: Mapped[float] = mapped_column(Float, default=0.5)
     application_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_type: Mapped[str] = mapped_column(String(32), default="official")
+    first_discovered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=utcnow
+    )
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_expired: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

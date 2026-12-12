@@ -206,6 +206,40 @@ def _rollback_004_m42_auth_and_security(engine: Engine) -> None:
                     conn.execute(text(f"ALTER TABLE user_profiles DROP COLUMN {col_name}"))
 
 
+def _migration_005_m43_multidisciplinary_opportunities(engine: Engine) -> None:
+    """Add multi-discipline, multi-source URLs, and first_discovered_at to opportunities."""
+    _add_missing_columns(
+        engine,
+        "opportunities",
+        [
+            ("disciplines", "JSON DEFAULT '[]'"),
+            ("source_urls", "JSON DEFAULT '[]'"),
+            ("first_discovered_at", "DATETIME"),
+        ],
+    )
+    inspector = inspect(engine)
+    if inspector.has_table("opportunities"):
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE opportunities "
+                    "SET first_discovered_at = COALESCE(first_discovered_at, last_verified_at, created_at) "
+                    "WHERE first_discovered_at IS NULL"
+                )
+            )
+
+
+def _rollback_005_m43_multidisciplinary_opportunities(engine: Engine) -> None:
+    """Reverse migration 005."""
+    inspector = inspect(engine)
+    if inspector.has_table("opportunities"):
+        existing = {col["name"] for col in inspector.get_columns("opportunities")}
+        with engine.begin() as conn:
+            for col_name in ("first_discovered_at", "source_urls", "disciplines"):
+                if col_name in existing:
+                    conn.execute(text(f"ALTER TABLE opportunities DROP COLUMN {col_name}"))
+
+
 MIGRATIONS: list[MigrationStep] = [
     MigrationStep(
         version="001_m25_verification_and_evidence",
@@ -227,6 +261,12 @@ MIGRATIONS: list[MigrationStep] = [
         description="Add Milestone 4.2 authentication columns, case-insensitive email uniqueness, and token revocation",
         apply=_migration_004_m42_auth_and_security,
         rollback=_rollback_004_m42_auth_and_security,
+    ),
+    MigrationStep(
+        version="005_m43_multidisciplinary_opportunities",
+        description="Add Milestone 4.3 multi-discipline, multi-source URL, and discovery timestamp columns",
+        apply=_migration_005_m43_multidisciplinary_opportunities,
+        rollback=_rollback_005_m43_multidisciplinary_opportunities,
     ),
 ]
 

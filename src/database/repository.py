@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlparse, urlunparse
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
+
+from src.discovery.source_manager import canonicalize_url
 
 from src.database.models import (
     Application,
@@ -232,8 +233,6 @@ class Repository:
         limit: int = 50,
     ) -> list[Opportunity]:
         stmt = select(Opportunity)
-        if discipline:
-            stmt = stmt.where(func.lower(Opportunity.discipline) == discipline.lower())
         if region:
             stmt = stmt.where(func.lower(Opportunity.region) == region.lower())
         if country:
@@ -244,8 +243,17 @@ class Repository:
             stmt = stmt.where(Opportunity.funding_category == funding_category)
         if international_only:
             stmt = stmt.where(Opportunity.open_to_international.is_(True))
-        stmt = stmt.order_by(Opportunity.id.asc()).limit(limit)
-        return list(self.session.scalars(stmt).all())
+        stmt = stmt.order_by(Opportunity.id.asc())
+        rows = list(self.session.scalars(stmt).all())
+        if discipline:
+            target = discipline.strip().lower()
+            rows = [
+                o
+                for o in rows
+                if o.discipline.lower() == target
+                or any(str(d).lower() == target for d in (o.disciplines or []))
+            ]
+        return rows[:limit]
 
     # ------------------------------------------------------------------
     # User Profiles, Outreach & Application Tracking (Phases 2, 7, 8)
@@ -394,11 +402,17 @@ class Repository:
     def _normalize_url(url: str | None) -> str:
         if not url:
             return ""
-        parsed = urlparse(url.strip())
-        clean_path = parsed.path.rstrip("/") or "/"
-        return urlunparse(
-            (parsed.scheme.lower(), parsed.netloc.lower(), clean_path, parsed.params, parsed.query, "")
-        )
+        return canonicalize_url(url)
+
+    @staticmethod
+    def _normalize_title(title: str | None) -> str:
+        return " ".join((title or "").strip().lower().split())
+
+    @staticmethod
+    def _source_strength(opp: Opportunity) -> tuple[int, float]:
+        ranks = {"official": 3, "academic": 2, "aggregator": 2, "secondary": 1, "social": 1}
+        rank = ranks.get((opp.source_type or "secondary").lower(), 1)
+        return (rank, float(opp.confidence_score or 0.0))
 
     def upsert_candidate(
         self,
@@ -503,22 +517,56 @@ class Repository:
         return experience, True
 
     def upsert_opportunity(self, opportunity: Opportunity) -> tuple[Opportunity, bool]:
-        norm_url = self._normalize_url(opportunity.official_url)
+        incoming_urls = {
+            u
+            for u in [
+                self._normalize_url(opportunity.official_url),
+                *(self._normalize_url(s) for s in (opportunity.source_urls or [])),
+            ]
+            if u
+        }
+        if incoming_urls:
+            opportunity.source_urls = list(
+                dict.fromkeys([*(self._normalize_url(s) for s in (opportunity.source_urls or []) if s), *sorted(incoming_urls)])
+            )
+        if opportunity.discipline and opportunity.discipline not in (opportunity.disciplines or []):
+            opportunity.disciplines = [opportunity.discipline, *(opportunity.disciplines or [])]
+
         existing: Opportunity | None = None
-        if norm_url:
-            for item in self.session.scalars(select(Opportunity)).all():
-                if self._normalize_url(item.official_url) == norm_url:
+        all_opps = list(self.session.scalars(select(Opportunity)).all())
+        if incoming_urls:
+            for item in all_opps:
+                item_urls = {
+                    u
+                    for u in [
+                        self._normalize_url(item.official_url),
+                        *(self._normalize_url(s) for s in (item.source_urls or [])),
+                    ]
+                    if u
+                }
+                if incoming_urls & item_urls:
                     existing = item
                     break
+
         if existing is None:
-            stmt = select(Opportunity).where(
-                func.lower(Opportunity.title) == opportunity.title.strip().lower(),
-                func.lower(Opportunity.discipline) == opportunity.discipline.strip().lower(),
-            )
-            existing = self.session.scalar(stmt)
+            norm_title = self._normalize_title(opportunity.title)
+            for item in all_opps:
+                if self._normalize_title(item.title) != norm_title:
+                    continue
+                if opportunity.institution_id is not None and item.institution_id is not None:
+                    if opportunity.institution_id == item.institution_id:
+                        existing = item
+                        break
+                else:
+                    existing = item
+                    break
 
         if existing is not None:
-            # Enrich missing fields; official source takes precedence over secondary reports
+            existing_strength = self._source_strength(existing)
+            incoming_strength = self._source_strength(opportunity)
+            incoming_stronger = incoming_strength > existing_strength
+
+            # Enrich missing fields; only overwrite non-empty fields if incoming source is strictly stronger
             for scalar_field in (
                 "duration_text",
                 "laboratory_name",
@@ -531,16 +579,21 @@ class Repository:
                 "application_instructions",
                 "region",
                 "country",
+                "description",
             ):
-                if not getattr(existing, scalar_field) and getattr(opportunity, scalar_field):
-                    setattr(existing, scalar_field, getattr(opportunity, scalar_field))
+                inc_val = getattr(opportunity, scalar_field)
+                cur_val = getattr(existing, scalar_field)
+                if inc_val and (not cur_val or incoming_stronger):
+                    setattr(existing, scalar_field, inc_val)
+
+            if opportunity.official_url and (not existing.official_url or incoming_stronger):
+                existing.official_url = opportunity.official_url
 
             if (
                 existing.funding_category == FundingCategory.G
                 and opportunity.funding_category != FundingCategory.G
             ) or (
-                existing.source_type == "secondary"
-                and opportunity.source_type == "official"
+                incoming_stronger
                 and opportunity.funding_category != FundingCategory.G
             ):
                 existing.funding_category = opportunity.funding_category
@@ -550,10 +603,41 @@ class Repository:
                 existing.international_flights_covered = opportunity.international_flights_covered
                 existing.visa_assistance = opportunity.visa_assistance
 
+            if incoming_stronger:
+                existing.source_type = opportunity.source_type or existing.source_type
+                if opportunity.confidence_score is not None:
+                    existing.confidence_score = opportunity.confidence_score
+                if opportunity.confidence_level is not None:
+                    existing.confidence_level = opportunity.confidence_level
+
+            # Merge multi-discipline tags, source URLs, research areas, and skills
+            existing.disciplines = list(
+                dict.fromkeys([
+                    *(existing.disciplines or ([existing.discipline] if existing.discipline else [])),
+                    *(opportunity.disciplines or ([opportunity.discipline] if opportunity.discipline else [])),
+                ])
+            )
+            existing.source_urls = list(
+                dict.fromkeys([
+                    *(existing.source_urls or ([self._normalize_url(existing.official_url)] if existing.official_url else [])),
+                    *(opportunity.source_urls or []),
+                ])
+            )
+            existing.research_areas = list(
+                dict.fromkeys([*(existing.research_areas or []), *(opportunity.research_areas or [])])
+            )
             existing.required_skills = list(
                 dict.fromkeys([*(existing.required_skills or []), *(opportunity.required_skills or [])])
             )
-            if opportunity.last_verified_at:
+            if opportunity.first_discovered_at and (
+                existing.first_discovered_at is None
+                or opportunity.first_discovered_at < existing.first_discovered_at
+            ):
+                existing.first_discovered_at = opportunity.first_discovered_at
+            if opportunity.last_verified_at and (
+                existing.last_verified_at is None
+                or opportunity.last_verified_at > existing.last_verified_at
+            ):
                 existing.last_verified_at = opportunity.last_verified_at
             self.session.flush()
             return existing, False
