@@ -175,12 +175,12 @@ research-internship-intelligence/
 │   ├── matching/    # Eligibility, scoring, skills, geography, funding, explanations
 │   ├── profiles/    # Student onboarding, CV parser, readiness, privacy export/delete
 │   └── main.py      # Typer CLI entrypoints
-└── tests/           # 54 automated unit, security, migration, and E2E integration tests
+└── tests/           # 55 automated unit, security, migration, and E2E integration tests
 ```
 
 ## 14. Testing and Validation Results
 
-- **Regression Suite**: `pytest --cov=src --cov-report=term-missing -q` → **54 passed, 0 failed**, **83% coverage**.
+- **Regression Suite**: `pytest --cov=src --cov-report=term-missing -q` → **55 passed, 0 failed**, **83% coverage**.
 - **Live Seed Dataset**: Verified local SQLite database (`20` deduplicated opportunities across `9` primary / `13` tagged disciplines, `33` institutions, `12` laboratories, `7` supervisors, `171` evidence records).
 - **Browser E2E Verification**: Verified registration, profile saving, matching, evidence modal inspection, application tracking, reload persistence, and sign-out/sign-in via browser DOM automation.
 

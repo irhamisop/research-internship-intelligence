@@ -923,6 +923,7 @@ def create_app(
         user_id: int,
         eligibility_status: str | None = None,
         min_score: float = Query(default=0.0, ge=0.0, le=100.0),
+        prioritize_eligible: bool = Query(default=True),
         limit: int = Query(default=50, ge=1, le=200),
         current_user: UserProfile = Depends(get_current_user),
         session: Session = Depends(get_db),
@@ -944,7 +945,11 @@ def create_app(
         if eligibility_status and eligibility_status not in valid_statuses:
             raise HTTPException(status_code=400, detail=f"Invalid eligibility_status '{eligibility_status}'")
         matches = repo.list_opportunity_matches(
-            user_id, eligibility_status=eligibility_status, min_score=min_score, limit=limit
+            user_id,
+            eligibility_status=eligibility_status,
+            min_score=min_score,
+            prioritize_eligible=prioritize_eligible,
+            limit=limit,
         )
         return [
             {

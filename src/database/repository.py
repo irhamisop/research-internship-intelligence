@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.orm import Session
 
 from src.discovery.source_manager import canonicalize_url
@@ -754,6 +754,7 @@ class Repository:
         *,
         eligibility_status: str | None = None,
         min_score: float = 0.0,
+        prioritize_eligible: bool = True,
         limit: int = 50,
     ) -> list[OpportunityMatch]:
         stmt = select(OpportunityMatch).where(
@@ -762,7 +763,27 @@ class Repository:
         )
         if eligibility_status:
             stmt = stmt.where(OpportunityMatch.eligibility_status == eligibility_status)
-        stmt = stmt.order_by(OpportunityMatch.overall_score.desc(), OpportunityMatch.id.asc()).limit(limit)
+        if prioritize_eligible:
+            elig_priority = case(
+                (OpportunityMatch.eligibility_status == "eligible", 4),
+                (OpportunityMatch.eligibility_status == "likely_eligible", 3),
+                (OpportunityMatch.eligibility_status == "eligibility_uncertain", 2),
+                (OpportunityMatch.eligibility_status == "insufficient_information", 1),
+                else_=0,
+            )
+            stmt = stmt.order_by(
+                elig_priority.desc(),
+                OpportunityMatch.overall_score.desc(),
+                OpportunityMatch.confidence_score.desc(),
+                OpportunityMatch.opportunity_id.asc(),
+            )
+        else:
+            stmt = stmt.order_by(
+                OpportunityMatch.overall_score.desc(),
+                OpportunityMatch.confidence_score.desc(),
+                OpportunityMatch.opportunity_id.asc(),
+            )
+        stmt = stmt.limit(limit)
         return list(self.session.scalars(stmt).all())
 
     def upsert_supervisor_match(self, match: SupervisorMatch) -> SupervisorMatch:

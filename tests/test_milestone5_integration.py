@@ -401,3 +401,175 @@ def test_mechanical_and_energy_cross_taxonomy_discipline_matching(tmp_path: Path
         mgr.engine.dispose()
 
 
+def test_recommendation_ranking_order_tie_breaking_and_persistence(tmp_path: Path) -> None:
+    """Verify score-descending order, tier priority, deterministic tie-breaking, pagination, and persisted order."""
+    db_url = f"sqlite:///{(tmp_path / 'ranking_order.db').as_posix()}"
+    cfg = load_config(
+        settings=AppSettings(
+            RII_DATABASE_URL=db_url,
+            RII_ENV="test",
+            RII_JWT_SECRET="ranking-order-test-secret-key-32ch!",
+            RII_RATE_LIMIT_ENABLED=False,
+        )
+    )
+    mgr = DatabaseManager(db_url)
+    mgr.create_tables()
+    try:
+        with mgr.session_scope() as session:
+            repo = Repository(session)
+            inst, _ = repo.upsert_institution(Institution(name="Test Inst", country="Germany", region="Europe"))
+            # 1: eligible, lower score
+            o1, _ = repo.upsert_opportunity(
+                Opportunity(
+                    institution_id=inst.id,
+                    title="Eligible Lower Score",
+                    discipline="Computer Science",
+                    disciplines=["Computer Science"],
+                    official_url="https://example.edu/o1",
+                    country="Germany",
+                    region="Europe",
+                    open_to_international=True,
+                    undergraduate_eligible=True,
+                    funding_category=FundingCategory.F,
+                    application_deadline="2027-05-01",
+                )
+            )
+            # 2: uncertain, higher score
+            o2, _ = repo.upsert_opportunity(
+                Opportunity(
+                    institution_id=inst.id,
+                    title="Uncertain Higher Score",
+                    discipline="Mechanical Engineering",
+                    disciplines=["Mechanical Engineering"],
+                    official_url="https://example.edu/o2",
+                    country="Germany",
+                    region="Europe",
+                    open_to_international=None,
+                    undergraduate_eligible=True,
+                    funding_category=FundingCategory.A,
+                    application_deadline="2027-05-01",
+                )
+            )
+            # 3 & 4: identical eligible & score -> deterministic tie-break by opportunity_id
+            o3, _ = repo.upsert_opportunity(
+                Opportunity(
+                    institution_id=inst.id,
+                    title="Tie A",
+                    discipline="Mechanical Engineering",
+                    disciplines=["Mechanical Engineering"],
+                    official_url="https://example.edu/o3",
+                    country="Germany",
+                    region="Europe",
+                    open_to_international=True,
+                    undergraduate_eligible=True,
+                    funding_category=FundingCategory.B,
+                    application_deadline="2027-05-01",
+                )
+            )
+            o4, _ = repo.upsert_opportunity(
+                Opportunity(
+                    institution_id=inst.id,
+                    title="Tie B",
+                    discipline="Mechanical Engineering",
+                    disciplines=["Mechanical Engineering"],
+                    official_url="https://example.edu/o4",
+                    country="Germany",
+                    region="Europe",
+                    open_to_international=True,
+                    undergraduate_eligible=True,
+                    funding_category=FundingCategory.B,
+                    application_deadline="2027-05-01",
+                )
+            )
+            ids = (o1.id, o2.id, o3.id, o4.id)
+
+        app = create_app(config=cfg, db_manager=mgr)
+        with TestClient(app) as client:
+            reg = client.post(
+                "/auth/register",
+                json={
+                    "email": "rank@example.edu",
+                    "password": "StrongPassword123!",
+                    "full_name": "Rank Tester",
+                    "educational_level": "undergraduate",
+                },
+            )
+            assert reg.status_code == 201
+            token = reg.json()["access_token"]
+            uid = reg.json()["user"]["id"]
+            headers = {"Authorization": f"Bearer {token}"}
+
+            onb = client.post(
+                "/users/onboard",
+                headers=headers,
+                json={
+                    "full_name": "Rank Tester",
+                    "educational_level": "undergraduate",
+                    "disciplines_of_interest": ["Mechanical Engineering"],
+                    "research_topics": ["mechanical"],
+                    "funding_requirement": "funded",
+                },
+            )
+            assert onb.status_code == 200
+
+            # 1) Pure score-descending mode (prioritize_eligible=False)
+            pure_res = client.post(
+                f"/users/{uid}/matches/run",
+                headers=headers,
+                json={"prioritize_eligible": False, "limit": 10},
+            )
+            assert pure_res.status_code == 200
+            pure_matches = pure_res.json()["matches"]
+            pure_scores = [m["scores"]["overall_score"] for m in pure_matches]
+            assert pure_scores == sorted(pure_scores, reverse=True)
+            # Tie-breaking: o3 before o4 when scores & confidence match
+            tie_indices = [m["opportunity_id"] for m in pure_matches if m["opportunity_id"] in (ids[2], ids[3])]
+            assert tie_indices == [ids[2], ids[3]]
+
+            persisted_pure = client.get(
+                f"/users/{uid}/matches?prioritize_eligible=false", headers=headers
+            )
+            assert persisted_pure.status_code == 200
+            assert [m["opportunity_id"] for m in persisted_pure.json()] == [
+                m["opportunity_id"] for m in pure_matches
+            ]
+
+            # 2) Eligibility-prioritized mode (default prioritize_eligible=True)
+            tier_res = client.post(
+                f"/users/{uid}/matches/run",
+                headers=headers,
+                json={"prioritize_eligible": True, "limit": 10},
+            )
+            assert tier_res.status_code == 200
+            tier_matches = tier_res.json()["matches"]
+            # Within each eligibility tier, overall_score is strictly non-increasing
+            by_tier: dict[str, list[float]] = {}
+            for m in tier_matches:
+                by_tier.setdefault(m["eligibility"]["status"], []).append(m["scores"]["overall_score"])
+            for scores in by_tier.values():
+                assert scores == sorted(scores, reverse=True)
+
+            # Pagination preserves exact prefix
+            paged_res = client.post(
+                f"/users/{uid}/matches/run",
+                headers=headers,
+                json={"prioritize_eligible": True, "limit": 2},
+            )
+            assert paged_res.status_code == 200
+            assert [m["opportunity_id"] for m in paged_res.json()["matches"]] == [
+                m["opportunity_id"] for m in tier_matches[:2]
+            ]
+
+            # Persisted GET /matches preserves exact tier + score order
+            persisted_tier = client.get(
+                f"/users/{uid}/matches?prioritize_eligible=true", headers=headers
+            )
+            assert persisted_tier.status_code == 200
+            assert [m["opportunity_id"] for m in persisted_tier.json()] == [
+                m["opportunity_id"] for m in tier_matches
+            ]
+    finally:
+        mgr.engine.dispose()
+
+
+
