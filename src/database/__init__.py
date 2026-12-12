@@ -1,0 +1,50 @@
+"""Database models, connection management, and repository layer."""
+
+from src.database.connection import DatabaseManager, get_database_manager
+from src.database.models import (
+    Application,
+    ApplicationStatus,
+    Base,
+    CandidateProfile,
+    ConfidenceLevel,
+    DiscoveredSourceRecord,
+    DiscoveryCheckpoint,
+    EvidenceRecord,
+    FundingCategory,
+    Institution,
+    Laboratory,
+    Opportunity,
+    OutreachDraft,
+    Professor,
+    ResearchExperience,
+    ResearchJourney,
+    UserProfile,
+    VerificationStatus,
+    WorkArrangement,
+)
+from src.database.repository import Repository
+
+__all__ = [
+    "Application",
+    "ApplicationStatus",
+    "Base",
+    "CandidateProfile",
+    "ConfidenceLevel",
+    "DatabaseManager",
+    "DiscoveredSourceRecord",
+    "DiscoveryCheckpoint",
+    "EvidenceRecord",
+    "FundingCategory",
+    "Institution",
+    "Laboratory",
+    "Opportunity",
+    "OutreachDraft",
+    "Professor",
+    "Repository",
+    "ResearchExperience",
+    "ResearchJourney",
+    "UserProfile",
+    "VerificationStatus",
+    "WorkArrangement",
+    "get_database_manager",
+]

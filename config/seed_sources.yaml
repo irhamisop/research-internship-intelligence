@@ -1,0 +1,97 @@
+# Public Official Research Programme & Directory Seeds (Milestone 2)
+# Users may freely edit, add, or remove URLs here.
+# Every page is fetched only after checking robots.txt and enforcing rate limits.
+
+university_programmes:
+  - title: ETH Zurich Student Summer Research Fellowship (SSRFP)
+    url: https://inf.ethz.ch/studies/summer-research-fellowship.html
+    discipline: Computer Science
+    country: Switzerland
+    region: Europe
+  - title: EPFL Summer@EPFL Research Program
+    url: https://summer.epfl.ch/
+    discipline: Computer Science
+    country: Switzerland
+    region: Europe
+  - title: DAAD RISE Germany Research Internships
+    url: https://www.daad.de/rise/en/rise-germany/
+    discipline: Interdisciplinary Research
+    country: Germany
+    region: Europe
+  - title: CERN Summer Student Programme
+    url: https://careers.cern/summer
+    discipline: Physics
+    country: Switzerland
+    region: Europe
+  - title: Mitacs Globalink Research Internship
+    url: https://www.mitacs.ca/our-programs/globalink-research-internship-students/
+    discipline: Interdisciplinary Research
+    country: Canada
+    region: North America
+  - title: OIST Research Internship Program
+    url: https://admissions.oist.jp/oist-research-internship-program-description
+    discipline: Interdisciplinary Research
+    country: Japan
+    region: Asia
+  - title: Caltech SURF (Summer Undergraduate Research Fellowships)
+    url: https://sfp.caltech.edu/undergraduate-research/programs/surf
+    discipline: Interdisciplinary Research
+    country: United States
+    region: North America
+  - title: Max Planck Summer Internship (MPI-SWS / MPI-IS)
+    url: https://www.cis.mpg.de/internships/
+    discipline: Computer Science
+    country: Germany
+    region: Europe
+  - title: Kupcinet-Getz International Summer School (Weizmann Institute)
+    url: https://www.weizmann.ac.il/feinberg/admissions/kupcinet-getz-international-summer-school
+    discipline: Biology
+    country: Israel
+    region: Middle East
+  - title: NTHU / Academia Sinica TIGP Summer Internship
+    url: https://tigp.sinica.edu.tw/
+    discipline: Interdisciplinary Research
+    country: Taiwan
+    region: Asia
+  - title: KAUST Visiting Student Research Program (VSRP)
+    url: https://vsrp.kaust.edu.sa/
+    discipline: Interdisciplinary Research
+    country: Saudi Arabia
+    region: Middle East
+  - title: CERN Openlab Summer Student Programme
+    url: https://openlab.cern/education
+    discipline: Computer Science
+    country: Switzerland
+    region: Europe
+
+laboratory_pages:
+  - title: MIT CSAIL Research
+    url: https://www.csail.mit.edu/research
+    discipline: Artificial Intelligence
+    country: United States
+    region: North America
+  - title: Max Planck Institute for Intelligent Systems
+    url: https://is.mpg.de/
+    discipline: Robotics
+    country: Germany
+    region: Europe
+  - title: ETH Zurich Autonomous Systems Lab
+    url: https://asl.ethz.ch/
+    discipline: Robotics
+    country: Switzerland
+    region: Europe
+  - title: Stanford AI Lab (SAIL)
+    url: https://ai.stanford.edu/
+    discipline: Artificial Intelligence
+    country: United States
+    region: North America
+  - title: Cambridge Department of Engineering Research
+    url: https://www.eng.cam.ac.uk/research
+    discipline: Mechanical Engineering
+    country: United Kingdom
+    region: Europe
+  - title: Wyss Institute for Biologically Inspired Engineering
+    url: https://wyss.harvard.edu/
+    discipline: Biomedical Engineering
+    country: United States
+    region: North America

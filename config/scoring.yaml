@@ -1,0 +1,19 @@
+# Opportunity Matching & Ranking Configuration (Phase 6)
+# Weights must sum to 100 (or are explicitly normalized when user overrides are provided).
+
+weights:
+  research_interest_alignment: 25
+  academic_eligibility: 20
+  technical_skills_match: 15
+  funding_suitability: 15
+  geographic_suitability: 10
+  work_arrangement_suitability: 10
+  application_feasibility: 5
+
+thresholds:
+  excellent_match: 85
+  strong_match: 70
+  possible_match: 50
+  stretch_opportunity: 30
+
+prioritize_research_fit_over_prestige: true

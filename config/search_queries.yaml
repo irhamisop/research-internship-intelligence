@@ -1,0 +1,48 @@
+# Search Query Configuration
+# Used by src/discovery/query_generator.py to construct discipline-agnostic discovery queries.
+
+internship_terms:
+  - "Undergraduate Research Intern"
+  - "Research Internship"
+  - "Visiting Research Student"
+  - "Undergraduate Research Fellowship"
+  - "Summer Research Programme"
+  - "Summer Research Program"
+  - "Fully Funded Research Internship"
+  - "International Research Internship"
+  - "Remote Research Internship"
+  - "Research Assistant"
+  - "Research Fellow"
+  - "Visiting Student Researcher"
+  - "Undergraduate Research Experience"
+  - "Laboratory Internship"
+  - "Research Scholars Programme"
+  - "International Research Fellowship"
+
+pathway_keywords:
+  - "how I got"
+  - "cold email"
+  - "direct outreach"
+  - "accepted"
+  - "fellowship recipient"
+  - "research group"
+  - "visiting student"
+  - "funded"
+  - "stipend"
+
+subreddits:
+  - "GradAdmissions"
+  - "academia"
+  - "AskAcademia"
+  - "csMajors"
+  - "EngineeringStudents"
+  - "bioinformatics"
+  - "MachineLearning"
+  - "Physics"
+  - "chemistry"
+
+query_templates:
+  candidate_discovery: '"{term}" "{discipline}"'
+  pathway_discovery: '"{term}" "{discipline}" ({pathway})'
+  lab_roster: '"{discipline}" ("undergraduate researcher" OR "visiting student" OR "research intern")'
+  funding_verification: '"{programme}" ("stipend" OR "accommodation" OR "travel" OR "fully funded")'

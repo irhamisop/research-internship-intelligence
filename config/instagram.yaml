@@ -1,0 +1,68 @@
+# Instagram Discovery & Video Intelligence Configuration
+# All search terms, hashtags, and transcription settings are configurable here.
+
+search_terms:
+  - "Research internship"
+  - "Summer research"
+  - "Undergraduate research"
+  - "Research assistant"
+  - "Research experience"
+  - "International research programme"
+  - "Fully funded internship"
+  - "Research fellowship"
+  - "Laboratory internship"
+  - "STEM internship"
+
+hashtag_groups:
+  core:
+    - "researchinternship"
+    - "summerresearch"
+    - "undergraduateresearch"
+    - "researchassistant"
+    - "researchexperience"
+    - "internationalresearch"
+    - "fullyfundedinternship"
+    - "researchfellowship"
+    - "labinternship"
+    - "steminternship"
+    - "visitingresearcher"
+    - "gradschoolprep"
+
+discipline_hashtags:
+  mechanical_engineering:
+    - "mechanicalengineering"
+    - "roboticsresearch"
+  computer_science:
+    - "computerscience"
+    - "csresearch"
+  artificial_intelligence:
+    - "artificialintelligence"
+    - "machinelearningresearch"
+    - "airesearch"
+  electrical_engineering:
+    - "electricalengineering"
+    - "embeddedresearch"
+  biomedical_engineering:
+    - "biomedicalengineering"
+    - "biomedresearch"
+  physics:
+    - "physicsresearch"
+    - "quantumresearch"
+  chemistry:
+    - "chemistryresearch"
+    - "organicchemistry"
+  biology:
+    - "biologyresearch"
+    - "biotechresearch"
+  mathematics:
+    - "mathematics"
+    - "appliedmath"
+  economics:
+    - "economicsresearch"
+    - "developmenteconomics"
+
+transcription:
+  enabled: true
+  max_video_mb: 25
+  openai_stt_model: "whisper-1"
+  local_whisper_model: "base"

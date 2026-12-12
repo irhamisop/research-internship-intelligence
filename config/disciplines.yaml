@@ -1,0 +1,54 @@
+# Academic Disciplines Catalog
+# Users may query any custom discipline in addition to these defaults.
+
+allow_custom_disciplines: true
+
+disciplines:
+  - key: mechanical_engineering
+    name: Mechanical Engineering
+    keywords: ["mechanical engineering", "thermodynamics", "fluid mechanics", "solid mechanics", "CAD", "FEA"]
+  - key: aerospace_engineering
+    name: Aerospace Engineering
+    keywords: ["aerospace engineering", "aerodynamics", "propulsion", "avionics", "orbital mechanics"]
+  - key: electrical_engineering
+    name: Electrical Engineering
+    keywords: ["electrical engineering", "signal processing", "VLSI", "embedded systems", "power systems"]
+  - key: computer_science
+    name: Computer Science
+    keywords: ["computer science", "algorithms", "distributed systems", "compilers", "software engineering"]
+  - key: artificial_intelligence
+    name: Artificial Intelligence
+    keywords: ["artificial intelligence", "machine learning", "deep learning", "NLP", "computer vision"]
+  - key: robotics
+    name: Robotics
+    keywords: ["robotics", "autonomous systems", "SLAM", "control theory", "manipulation", "ROS"]
+  - key: biomedical_engineering
+    name: Biomedical Engineering
+    keywords: ["biomedical engineering", "medical imaging", "biomechanics", "biosensors", "tissue engineering"]
+  - key: materials_science
+    name: Materials Science
+    keywords: ["materials science", "nanomaterials", "crystallography", "polymer science", "metallurgy"]
+  - key: physics
+    name: Physics
+    keywords: ["physics", "quantum mechanics", "condensed matter", "astrophysics", "photonics"]
+  - key: chemistry
+    name: Chemistry
+    keywords: ["chemistry", "organic synthesis", "catalysis", "computational chemistry", "electrochemistry"]
+  - key: mathematics
+    name: Mathematics
+    keywords: ["mathematics", "applied mathematics", "topology", "optimization", "stochastic processes"]
+  - key: biotechnology
+    name: Biotechnology
+    keywords: ["biotechnology", "synthetic biology", "genomics", "CRISPR", "protein engineering"]
+  - key: biology
+    name: Biology
+    keywords: ["biology", "molecular biology", "cell biology", "neuroscience", "genetics"]
+  - key: environmental_science
+    name: Environmental Science
+    keywords: ["environmental science", "climate modeling", "hydrology", "ecology", "sustainability"]
+  - key: economics
+    name: Economics
+    keywords: ["economics", "econometrics", "development economics", "macroeconomics", "behavioral economics"]
+  - key: interdisciplinary
+    name: Interdisciplinary Research
+    keywords: ["interdisciplinary", "computational science", "complex systems", "science policy", "bioinformatics"]

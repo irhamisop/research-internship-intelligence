@@ -1,0 +1,65 @@
+# Funding & Financial Intelligence Taxonomy (Phase 4)
+# Opportunities are classified strictly from verified coverage — never from institutional prestige.
+
+default_currency: USD
+
+categories:
+  A:
+    code: A
+    label: Fully Funded
+    description: Full travel coverage, accommodation, living stipend, and programme fees verified covered.
+    required_signals:
+      - international_flights_covered
+      - accommodation_covered
+      - stipend_or_living_allowance
+      - programme_fees_covered
+  B:
+    code: B
+    label: Funded Research
+    description: Monthly or weekly stipend, accommodation, and partial travel or research expenses covered.
+    required_signals:
+      - stipend_or_living_allowance
+      - accommodation_covered
+  C:
+    code: C
+    label: Partially Funded
+    description: Partial stipend, accommodation only, travel reimbursement, or selected expenses covered.
+    required_signals:
+      - partial_support
+  D:
+    code: D
+    label: Paid Internship
+    description: Hourly compensation, monthly salary, or fixed internship stipend without full relocation coverage.
+    required_signals:
+      - cash_compensation
+  E:
+    code: E
+    label: Unpaid but Supported
+    description: Accommodation, meals, or travel assistance provided without cash stipend or salary.
+    required_signals:
+      - in_kind_support
+  F:
+    code: F
+    label: Unpaid
+    description: Explicitly verified to offer no financial or in-kind support.
+    required_signals:
+      - confirmed_unpaid
+  G:
+    code: G
+    label: Unknown
+    description: Funding information has not yet been verified from reliable sources.
+    required_signals: []
+
+financial_fields:
+  - monthly_stipend
+  - total_compensation
+  - currency
+  - accommodation_covered
+  - meals_covered
+  - international_flights_covered
+  - local_transport_covered
+  - visa_assistance
+  - insurance_covered
+  - programme_fees_covered
+  - relocation_allowance
+  - estimated_out_of_pocket

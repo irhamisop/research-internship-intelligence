@@ -1,0 +1,150 @@
+# Platform & Data Source Configuration
+# Any source can be disabled cleanly by setting `enabled: false`.
+# Access methods:
+#   - api: Official public API
+#   - public_html: Direct public web pages respecting robots.txt
+#   - indexed_search: Public search engine indexing (no login/auth bypass)
+#   - user_supplied: User-provided public URLs or exports
+
+platforms:
+  github:
+    name: GitHub
+    enabled: true
+    access_method: api
+    base_url: https://api.github.com
+    requires_auth: false
+    optional_env_vars:
+      - GITHUB_TOKEN
+    requests_per_minute: 30
+    respect_robots_txt: true
+    notes: Public developer profiles, research repositories, READMEs, and technical portfolios.
+
+  openalex:
+    name: OpenAlex
+    enabled: true
+    access_method: api
+    base_url: https://api.openalex.org
+    requires_auth: false
+    optional_env_vars:
+      - OPENALEX_API_KEY
+      - RII_CONTACT_EMAIL
+    requests_per_minute: 60
+    respect_robots_txt: true
+    notes: Open scholarly catalog of works, authors, institutions, and co-authorship graphs.
+
+  crossref:
+    name: Crossref
+    enabled: true
+    access_method: api
+    base_url: https://api.crossref.org
+    requires_auth: false
+    optional_env_vars:
+      - RII_CONTACT_EMAIL
+    requests_per_minute: 50
+    respect_robots_txt: true
+    notes: DOI metadata, publication records, and funder registry references.
+
+  reddit:
+    name: Reddit
+    enabled: true
+    access_method: api
+    base_url: https://www.reddit.com
+    requires_auth: false
+    optional_env_vars:
+      - REDDIT_CLIENT_ID
+      - REDDIT_CLIENT_SECRET
+      - REDDIT_USER_AGENT
+    requests_per_minute: 20
+    respect_robots_txt: true
+    notes: First-hand internship experiences, application breakdowns, and funding discussions.
+
+  youtube:
+    name: YouTube
+    enabled: true
+    access_method: api
+    base_url: https://www.googleapis.com/youtube/v3
+    requires_auth: true
+    optional_env_vars:
+      - YOUTUBE_API_KEY
+    requests_per_minute: 30
+    respect_robots_txt: true
+    notes: Public application walkthroughs, research presentations, and student interviews.
+
+  university_sites:
+    name: University Websites
+    enabled: true
+    access_method: public_html
+    requires_auth: false
+    requests_per_minute: 15
+    respect_robots_txt: true
+    notes: Student success stories, fellowship announcements, programme pages, and alumni profiles.
+
+  lab_sites:
+    name: Research Laboratory Websites
+    enabled: true
+    access_method: public_html
+    requires_auth: false
+    requests_per_minute: 15
+    respect_robots_txt: true
+    notes: Lab member directories, visiting interns, undergraduate researchers, and open calls.
+
+  portfolios:
+    name: Personal Websites & Portfolios
+    enabled: true
+    access_method: public_html
+    requires_auth: false
+    requests_per_minute: 15
+    respect_robots_txt: true
+    notes: Public CVs, project documentation, research experience summaries, and blog posts.
+
+  linkedin:
+    name: LinkedIn
+    enabled: true
+    access_method: indexed_search
+    requires_auth: false
+    requests_per_minute: 10
+    respect_robots_txt: true
+    notes: Publicly indexed profiles and internship announcements only; never bypasses login walls.
+
+  google_scholar:
+    name: Google Scholar
+    enabled: true
+    access_method: indexed_search
+    requires_auth: false
+    requests_per_minute: 10
+    respect_robots_txt: true
+    notes: Publicly indexed scholar citations and user-supplied links; cross-verified with OpenAlex/Crossref.
+
+  x_twitter:
+    name: X / Twitter
+    enabled: true
+    access_method: indexed_search
+    requires_auth: false
+    requests_per_minute: 10
+    respect_robots_txt: true
+    notes: Publicly indexed research/internship announcements or user-supplied post URLs.
+
+  researchgate:
+    name: ResearchGate
+    enabled: true
+    access_method: indexed_search
+    requires_auth: false
+    requests_per_minute: 10
+    respect_robots_txt: true
+    notes: Publicly indexed research profiles and institutional affiliations; no automated scraping behind walls.
+
+  instagram:
+    name: Instagram
+    enabled: true
+    access_method: api
+    base_url: https://graph.facebook.com/v21.0
+    requires_auth: true
+    optional_env_vars:
+      - INSTAGRAM_ACCESS_TOKEN
+      - INSTAGRAM_BUSINESS_ACCOUNT_ID
+      - INSTAGRAM_APP_ID
+      - INSTAGRAM_APP_SECRET
+      - OPENAI_API_KEY
+    requests_per_minute: 15
+    respect_robots_txt: true
+    notes: Official Instagram Graph API & oEmbed only; never scrapes private accounts or bypasses login/CAPTCHA walls.
