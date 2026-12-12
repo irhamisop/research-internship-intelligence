@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from src.config import ProjectConfig
@@ -118,8 +119,12 @@ def build_eligibility_profile(
 ) -> dict[str, Any]:
     """Build structured eligibility metadata for future Milestone 4 matching."""
     lvl = educational_level.lower()
-    is_undergrad = any(k in lvl for k in ("undergrad", "bachelor", "bsc", "beng", "b.tech", "ba"))
-    is_grad = any(k in lvl for k in ("master", "msc", "meng", "phd", "doctoral", "graduate"))
+    is_undergrad = bool(
+        re.search(r"\b(undergrad(?:uate)?|bachelor(?:'s)?|bsc|beng|b\.?tech|ba)\b", lvl)
+    )
+    is_grad = bool(
+        re.search(r"\b(master(?:'s)?|msc|meng|phd|doctoral|graduate|postgrad(?:uate)?)\b", lvl)
+    )
     return {
         "educational_level": educational_level,
         "undergraduate": is_undergrad,

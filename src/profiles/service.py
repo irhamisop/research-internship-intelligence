@@ -55,6 +55,7 @@ class OnboardingRequest(BaseModel):
     programming_languages: list[str] = Field(default_factory=list)
     engineering_software: list[str] = Field(default_factory=list)
     simulation_tools: list[str] = Field(default_factory=list)
+    data_analysis_skills: list[str] = Field(default_factory=list)
     research_methodologies: list[str] = Field(default_factory=list)
     other_capabilities: list[str] = Field(default_factory=list)
 
@@ -107,6 +108,7 @@ class ProfileUpdateRequest(BaseModel):
     programming_languages: list[str] | None = None
     engineering_software: list[str] | None = None
     simulation_tools: list[str] | None = None
+    data_analysis_skills: list[str] | None = None
     research_methodologies: list[str] | None = None
     other_capabilities: list[str] | None = None
     github_url: str | None = None
@@ -148,6 +150,7 @@ def _sync_derived_fields(profile: UserProfile, config: ProjectConfig | None = No
         *(profile.engineering_software or []),
         *(profile.simulation_tools or []),
         *(profile.lab_experience or []),
+        *(profile.data_analysis_skills or []),
         *(profile.research_methodologies or []),
         *(profile.other_capabilities or []),
     ]
@@ -215,6 +218,7 @@ class UserProfileService:
             programming_languages=data.programming_languages,
             engineering_software=data.engineering_software,
             simulation_tools=data.simulation_tools,
+            data_analysis_skills=data.data_analysis_skills,
             research_methodologies=data.research_methodologies,
             other_capabilities=data.other_capabilities,
             github_url=data.github_url,

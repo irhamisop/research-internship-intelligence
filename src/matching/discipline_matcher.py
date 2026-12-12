@@ -8,21 +8,63 @@ from dataclasses import dataclass, field
 from src.config import ProjectConfig
 from src.database.models import Opportunity, UserProfile
 
+# Canonical alias normalization for matching cross-taxonomy discipline labels
+_DISCIPLINE_KEY_ALIASES: dict[str, str] = {
+    "energy": "environmental_science",
+    "energy_engineering": "environmental_science",
+    "energy_and_environmental_engineering": "environmental_science",
+    "environmental_engineering": "environmental_science",
+    "electrical_and_computer_engineering": "electrical_engineering",
+    "economics_and_social_sciences": "economics",
+    "life_sciences": "biology",
+    "interdisciplinary_research": "interdisciplinary",
+}
+
 # Related discipline clusters for interdisciplinary alignment
 _DISCIPLINE_NEIGHBORS: dict[str, set[str]] = {
-    "mechanical_engineering": {"robotics", "aerospace_engineering", "materials_science", "interdisciplinary"},
-    "robotics": {"mechanical_engineering", "artificial_intelligence", "computer_science", "electrical_engineering"},
+    "mechanical_engineering": {
+        "robotics",
+        "aerospace_engineering",
+        "materials_science",
+        "environmental_science",
+        "electrical_engineering",
+        "interdisciplinary",
+    },
+    "aerospace_engineering": {
+        "mechanical_engineering",
+        "robotics",
+        "physics",
+        "electrical_engineering",
+        "interdisciplinary",
+    },
+    "robotics": {
+        "mechanical_engineering",
+        "artificial_intelligence",
+        "computer_science",
+        "electrical_engineering",
+        "aerospace_engineering",
+    },
     "artificial_intelligence": {"computer_science", "robotics", "mathematics", "biomedical_engineering"},
-    "computer_science": {"artificial_intelligence", "robotics", "mathematics", "interdisciplinary"},
-    "electrical_engineering": {"robotics", "physics", "computer_science", "aerospace_engineering"},
+    "computer_science": {"artificial_intelligence", "robotics", "mathematics", "electrical_engineering", "interdisciplinary"},
+    "electrical_engineering": {"robotics", "physics", "computer_science", "aerospace_engineering", "mechanical_engineering"},
     "biomedical_engineering": {"biology", "biotechnology", "mechanical_engineering", "artificial_intelligence"},
     "biology": {"biotechnology", "biomedical_engineering", "chemistry", "environmental_science"},
     "biotechnology": {"biology", "chemistry", "biomedical_engineering"},
-    "chemistry": {"materials_science", "biotechnology", "biology", "physics"},
+    "chemistry": {"materials_science", "biotechnology", "biology", "physics", "environmental_science"},
     "physics": {"materials_science", "mathematics", "electrical_engineering", "aerospace_engineering"},
     "materials_science": {"chemistry", "mechanical_engineering", "physics"},
+    "environmental_science": {"mechanical_engineering", "chemistry", "biology", "interdisciplinary"},
     "economics": {"mathematics", "interdisciplinary", "environmental_science"},
 }
+
+
+def _canonical_disc_key(name: str, config: ProjectConfig | None = None) -> str:
+    raw_key = (
+        config.resolve_discipline(name).key
+        if config is not None
+        else "_".join(name.lower().split())
+    )
+    return _DISCIPLINE_KEY_ALIASES.get(raw_key, raw_key)
 
 
 @dataclass
@@ -59,29 +101,14 @@ def match_discipline_and_research(
         )
     ) or ["Interdisciplinary Research"]
     opp_disc_name = opp_disc_names[0]
-    opp_disc_keys = {
-        (
-            config.resolve_discipline(name).key
-            if config is not None
-            else "_".join(name.lower().split())
-        )
-        for name in opp_disc_names
-    }
-    opp_disc_key = (
-        config.resolve_discipline(opp_disc_name).key
-        if config is not None
-        else "_".join(opp_disc_name.lower().split())
-    )
+    opp_disc_keys = {_canonical_disc_key(name, config) for name in opp_disc_names}
 
     user_disc_names = list(user.disciplines_of_interest or [])
     if user.major_specialisation:
         user_disc_names.append(user.major_specialisation)
-    user_disc_keys = set(user.discipline_keys or [])
+    user_disc_keys = {_DISCIPLINE_KEY_ALIASES.get(k, k) for k in (user.discipline_keys or [])}
     for d in user_disc_names:
-        if config is not None:
-            user_disc_keys.add(config.resolve_discipline(d).key)
-        else:
-            user_disc_keys.add("_".join(d.lower().split()))
+        user_disc_keys.add(_canonical_disc_key(d, config))
 
     # 1. Academic compatibility (multi-discipline aware)
     acad_score = 35.0
@@ -92,7 +119,7 @@ def match_discipline_and_research(
         matched_names = [
             n
             for n in opp_disc_names
-            if (config.resolve_discipline(n).key if config else "_".join(n.lower().split())) in direct_overlap
+            if _canonical_disc_key(n, config) in direct_overlap
         ]
         acad_reasons.append(f"Direct discipline match ({', '.join(matched_names)}).")
     elif "interdisciplinary" in opp_disc_keys:

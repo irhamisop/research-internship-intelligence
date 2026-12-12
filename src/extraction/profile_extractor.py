@@ -57,14 +57,37 @@ def detect_pathway(text: str) -> str:
     return "unknown"
 
 
+_AMBIGUOUS_LANGUAGES = {"C", "R", "Go", "Julia"}
+
+_STRICT_LANG_PATTERNS: dict[str, re.Pattern[str]] = {
+    "C": re.compile(r"\bC\s+(?:programming|language)\b|\bC/C\+\+|\b(?:in|Python,|Java,|Rust,)\s+C\b(?![\w+#.])"),
+    "R": re.compile(r"\bR\s+(?:programming|language|statistical)\b|\bRStudio\b|\bPython[/,]\s*R\b"),
+    "Go": re.compile(r"\bGolang\b|\bGo\s+(?:programming|language)\b|\bPython[/,]\s*Go\b"),
+    "Julia": re.compile(r"\bJulia\s+(?:programming|language)\b|\b(?:Python|MATLAB)[/,]\s*Julia\b"),
+}
+
+
 def extract_skills(text: str) -> tuple[list[str], list[str]]:
+    # Strip browser JS-notice boilerplate so <noscript> warnings are never treated as JS skills
+    cleaned = re.sub(
+        r"(?:please\s+)?(?:enable|turn\s+on|requires?|without)\s+javascript[^.!?\n]*[.!?]?",
+        " ",
+        text,
+        flags=re.IGNORECASE,
+    )
     langs: list[str] = []
     tools: list[str] = []
     for lang in _KNOWN_LANGUAGES:
-        if re.search(rf"\b{re.escape(lang)}\b", text, re.IGNORECASE):
+        if lang in _AMBIGUOUS_LANGUAGES:
+            if _STRICT_LANG_PATTERNS[lang].search(cleaned):
+                langs.append(lang)
+        elif lang == "C++":
+            if re.search(r"\bC\+\+(?![\w+])", cleaned, re.IGNORECASE):
+                langs.append(lang)
+        elif re.search(rf"\b{re.escape(lang)}\b", cleaned, re.IGNORECASE):
             langs.append(lang)
     for tool in _KNOWN_TOOLS:
-        if re.search(rf"\b{re.escape(tool)}\b", text, re.IGNORECASE):
+        if re.search(rf"\b{re.escape(tool)}\b", cleaned, re.IGNORECASE):
             tools.append(tool)
     return langs, tools
 

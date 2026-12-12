@@ -287,3 +287,117 @@ def test_multidiscipline_matching_and_ordinal_deadline_parsing(tmp_path: Path) -
         m = next(x for x in res.json()["matches"] if x["opportunity_id"] == active_id)
         assert m["scores"]["academic_compatibility"] >= 70.0
         assert "Direct discipline match" in m["explanations"]["academic_compatibility"]
+
+
+def test_extract_skills_avoids_english_and_noscript_false_positives() -> None:
+    from src.extraction.profile_extractor import extract_skills
+
+    noisy_text = (
+        "Please enable JavaScript to view this page. Students may go to the portal in Section C. "
+        "Category C funding. Julia Roberts wrote this notice. R. Smith is contact."
+    )
+    langs, tools = extract_skills(noisy_text)
+    assert langs == []
+    assert tools == []
+
+    real_text = "Requires Python, C/C++, Go programming, R programming, SolidWorks, and PyTorch."
+    langs2, tools2 = extract_skills(real_text)
+    assert {"Python", "C++", "C", "Go", "R"}.issubset(set(langs2))
+    assert {"SolidWorks", "PyTorch"}.issubset(set(tools2))
+
+
+def test_undergraduate_eligibility_profile_and_data_analysis_skills_sync(tmp_path: Path) -> None:
+    from src.profiles.service import OnboardingRequest, UserProfileService
+    from src.profiles.taxonomy import build_eligibility_profile
+
+    elig = build_eligibility_profile(
+        educational_level="Undergraduate",
+        country_of_residence="United Arab Emirates",
+        nationality=None,
+        expected_graduation_year=2028,
+        gpa=None,
+    )
+    assert elig["undergraduate"] is True
+    assert elig["graduate"] is False
+
+    db_url = f"sqlite:///{(tmp_path / 'profile_sync.db').as_posix()}"
+    cfg = load_config(
+        settings=AppSettings(
+            RII_DATABASE_URL=db_url,
+            RII_ENV="test",
+            RII_JWT_SECRET="profile-sync-test-secret-key-32ch!",
+            RII_RATE_LIMIT_ENABLED=False,
+        )
+    )
+    mgr = DatabaseManager(db_url)
+    mgr.create_tables()
+    try:
+        with mgr.session_scope() as session:
+            svc = UserProfileService(session, cfg)
+            profile = svc.register_and_onboard(
+                OnboardingRequest(
+                    full_name="Test Student",
+                    educational_level="Undergraduate",
+                    programming_languages=["Python"],
+                    engineering_software=["CAD"],
+                    data_analysis_skills=["technical computing"],
+                )
+            )
+            assert profile.eligibility_profile["undergraduate"] is True
+            assert profile.eligibility_profile["graduate"] is False
+            assert "Python" in profile.standardized_skills
+            assert "SolidWorks" in profile.standardized_skills
+            assert "technical computing" in profile.standardized_skills
+    finally:
+        mgr.engine.dispose()
+
+
+def test_mechanical_and_energy_cross_taxonomy_discipline_matching(tmp_path: Path) -> None:
+    from src.matching.discipline_matcher import match_discipline_and_research
+    from src.profiles.service import OnboardingRequest, UserProfileService
+
+    db_url = f"sqlite:///{(tmp_path / 'disc_match.db').as_posix()}"
+    cfg = load_config(
+        settings=AppSettings(
+            RII_DATABASE_URL=db_url,
+            RII_ENV="test",
+            RII_JWT_SECRET="disc-match-test-secret-key-32ch!",
+            RII_RATE_LIMIT_ENABLED=False,
+        )
+    )
+    mgr = DatabaseManager(db_url)
+    mgr.create_tables()
+    try:
+        with mgr.session_scope() as session:
+            svc = UserProfileService(session, cfg)
+            user = svc.register_and_onboard(
+                OnboardingRequest(
+                    full_name="MechE Student",
+                    educational_level="Undergraduate",
+                    degree="BSc Mechanical Engineering",
+                    disciplines_of_interest=["Mechanical Engineering", "Energy"],
+                    research_topics=["robotics", "aerospace", "energy"],
+                )
+            )
+            opp_energy = Opportunity(
+                title="Energy Science Center Fellowship",
+                discipline="Energy and Environmental Engineering",
+                disciplines=["Energy and Environmental Engineering"],
+                official_url="https://example.edu/energy",
+            )
+            res_energy = match_discipline_and_research(user, opp_energy, cfg)
+            assert res_energy.academic_score >= 90.0
+            assert "Direct discipline match" in res_energy.academic_explanation
+
+            opp_aero = Opportunity(
+                title="Aerospace Propulsion Lab",
+                discipline="Aerospace Engineering",
+                disciplines=["Aerospace Engineering"],
+                official_url="https://example.edu/aero",
+            )
+            res_aero = match_discipline_and_research(user, opp_aero, cfg)
+            assert res_aero.academic_score >= 72.0
+    finally:
+        mgr.engine.dispose()
+
+

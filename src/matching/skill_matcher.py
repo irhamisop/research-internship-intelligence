@@ -57,6 +57,7 @@ def match_skills(user: UserProfile, opportunity: Opportunity) -> SkillMatchResul
         *(user.engineering_software or []),
         *(user.simulation_tools or []),
         *(user.lab_experience or []),
+        *(user.data_analysis_skills or []),
         *(user.research_methodologies or []),
         *(user.other_capabilities or []),
     ]
