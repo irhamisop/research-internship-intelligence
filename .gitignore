@@ -32,11 +32,18 @@ env/
 .env.*.local
 
 # Database & local data
+*.db
+*.sqlite
+*.sqlite3
+*.bak
+*.bak.*
 data/*.db
 data/*.sqlite
 data/*.sqlite3
 data/raw/
 data/exports/
+uploads/
+*.log
 !data/.gitkeep
 
 # Testing & coverage
