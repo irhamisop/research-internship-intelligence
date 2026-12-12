@@ -2,121 +2,37 @@
 
 from __future__ import annotations
 
-import ipaddress
 import re
-import socket
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 import httpx
 
 from src.collectors.html_utils import parse_public_html
 from src.database.models import UserProfile
-from src.discovery.source_manager import SourceManager
+from src.discovery.source_manager import (
+    SourceManager,
+    SSRFBlockedError,
+    validate_public_http_url,
+)
 from src.extraction.profile_extractor import extract_skills
 
 _SAFE_HANDLE_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-_ALLOWED_PORTS = {None, 80, 443}
 _MAX_WEBSITE_BYTES = 2 * 1024 * 1024
-
-
-class SSRFBlockedError(PermissionError):
-    """Raised when an outbound URL fails SSRF validation."""
-
-
-def _is_public_ip(ip_str: str) -> bool:
-    """Return True only if ip_str is a globally routable public IP address."""
-    try:
-        ip = ipaddress.ip_address(ip_str.split("%")[0])
-    except ValueError:
-        return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return not (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-        or not ip.is_global
-    )
-
-
-def validate_public_http_url(url: str) -> str:
-    """Validate that a URL is public HTTP(S) and resolves only to globally routable IPs."""
-    cleaned = url.strip()
-    parsed = urlparse(cleaned)
-    if parsed.scheme.lower() not in ("http", "https"):
-        raise SSRFBlockedError(f"Blocked URL scheme '{parsed.scheme}'; only http/https allowed.")
-    if parsed.username or parsed.password:
-        raise SSRFBlockedError("Blocked URL containing embedded credentials.")
-    hostname = parsed.hostname
-    if not hostname:
-        raise SSRFBlockedError("Blocked URL with missing hostname.")
-    if parsed.port not in _ALLOWED_PORTS:
-        raise SSRFBlockedError(f"Blocked non-standard port '{parsed.port}'.")
-
-    # Reject literal non-public IPs immediately
-    try:
-        ipaddress.ip_address(hostname.split("%")[0])
-    except ValueError:
-        pass
-    else:
-        if not _is_public_ip(hostname):
-            raise SSRFBlockedError(f"Blocked non-public IP address '{hostname}'.")
-
-    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
-    try:
-        addr_infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-    except OSError as exc:
-        raise SSRFBlockedError(f"DNS resolution failed for '{hostname}': {exc}") from exc
-
-    if not addr_infos:
-        raise SSRFBlockedError(f"DNS resolution returned no addresses for '{hostname}'.")
-
-    for _family, _socktype, _proto, _canonname, sockaddr in addr_infos:
-        ip_str = sockaddr[0]
-        if not _is_public_ip(ip_str):
-            raise SSRFBlockedError(
-                f"Blocked URL '{hostname}' resolving to non-public IP '{ip_str}'."
-            )
-    return cleaned
 
 
 def _fetch_public_website_safely(
     url: str,
     source_manager: SourceManager,
     *,
-    max_redirects: int = 3,
     max_bytes: int = _MAX_WEBSITE_BYTES,
 ) -> tuple[str, str]:
-    """Fetch a public webpage with SSRF validation on the initial URL and every redirect hop."""
-    current_url = url
-    for hop in range(max_redirects + 1):
-        current_url = validate_public_http_url(current_url)
-        if not source_manager.is_allowed_by_robots("portfolios", current_url):
-            raise PermissionError(f"Blocked by robots.txt for {current_url}")
-        source_manager._respect_rate_limit("portfolios")
-        resp = source_manager._client.get(
-            current_url,
-            follow_redirects=False,
-            timeout=source_manager.timeout_seconds,
-        )
-        if resp.status_code in (301, 302, 303, 307, 308):
-            location = resp.headers.get("location")
-            if not location:
-                raise SSRFBlockedError("Redirect response missing Location header.")
-            if hop >= max_redirects:
-                raise SSRFBlockedError("Exceeded maximum redirect hops during enrichment.")
-            current_url = urljoin(current_url, location)
-            continue
-        resp.raise_for_status()
-        if len(resp.content) > max_bytes:
-            raise SSRFBlockedError("Personal website response exceeds maximum allowed size.")
-        return current_url, resp.text
-    raise SSRFBlockedError("Exceeded maximum redirect hops during enrichment.")
+    """Fetch a public webpage via SourceManager's SSRF-validated GET with size bounds."""
+    resp = source_manager.get("portfolios", url, check_robots=True)
+    if len(resp.content) > max_bytes:
+        raise SSRFBlockedError("Personal website response exceeds maximum allowed size.")
+    return str(resp.url), resp.text
 
 
 @dataclass

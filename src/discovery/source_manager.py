@@ -3,30 +3,122 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
+import socket
 import time
 from dataclasses import dataclass, field
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 from urllib.robotparser import RobotFileParser
 
 import httpx
 
 from src.config import PlatformConfig, ProjectConfig
 
+_ALLOWED_PORTS = {None, 80, 443}
+_TRACKING_QUERY_PARAMS = {
+    "fbclid",
+    "gclid",
+    "mc_cid",
+    "mc_eid",
+    "ref",
+    "source",
+}
+
+
+class SSRFBlockedError(PermissionError):
+    """Raised when an outbound URL fails SSRF validation."""
+
+
+def is_public_ip(ip_str: str) -> bool:
+    """Return True only if ip_str is a globally routable public IP address."""
+    try:
+        ip = ipaddress.ip_address(ip_str.split("%")[0])
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return not (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+        or not ip.is_global
+    )
+
+
+def validate_public_http_url(url: str, *, allow_unresolvable_mock: bool = False) -> str:
+    """Validate that a URL is public HTTP(S) and resolves only to globally routable IPs."""
+    cleaned = url.strip()
+    parsed = urlparse(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        raise SSRFBlockedError(f"Blocked URL scheme '{parsed.scheme}'; only http/https allowed.")
+    if parsed.username or parsed.password:
+        raise SSRFBlockedError("Blocked URL containing embedded credentials.")
+    hostname = parsed.hostname
+    if not hostname:
+        raise SSRFBlockedError("Blocked URL with missing hostname.")
+    if parsed.port not in _ALLOWED_PORTS:
+        raise SSRFBlockedError(f"Blocked non-standard port '{parsed.port}'.")
+
+    # Reject literal non-public IPs immediately
+    try:
+        ipaddress.ip_address(hostname.split("%")[0])
+    except ValueError:
+        pass
+    else:
+        if not is_public_ip(hostname):
+            raise SSRFBlockedError(f"Blocked non-public IP address '{hostname}'.")
+
+    port = parsed.port or (443 if scheme == "https" else 80)
+    try:
+        addr_infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        if allow_unresolvable_mock:
+            return cleaned
+        raise SSRFBlockedError(f"DNS resolution failed for '{hostname}': {exc}") from exc
+
+    if not addr_infos:
+        if allow_unresolvable_mock:
+            return cleaned
+        raise SSRFBlockedError(f"DNS resolution returned no addresses for '{hostname}'.")
+
+    for _family, _socktype, _proto, _canonname, sockaddr in addr_infos:
+        ip_str = sockaddr[0]
+        if not is_public_ip(ip_str):
+            raise SSRFBlockedError(
+                f"Blocked URL '{hostname}' resolving to non-public IP '{ip_str}'."
+            )
+    return cleaned
+
 
 def canonicalize_url(url: str) -> str:
-    """Normalize URL scheme/host casing and strip fragments for deduplication."""
+    """Normalize URL scheme/host/default-port/path/query and strip tracking params & fragments."""
     parsed = urlparse(url.strip())
-    clean_path = parsed.path.rstrip("/") or "/"
-    return urlunparse(
-        (
-            parsed.scheme.lower(),
-            parsed.netloc.lower(),
-            clean_path,
-            parsed.params,
-            parsed.query,
-            "",
-        )
-    )
+    scheme = parsed.scheme.lower()
+    hostname = (parsed.hostname or "").lower()
+    port = parsed.port
+    if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+        netloc = f"{hostname}:{port}"
+    else:
+        netloc = hostname
+
+    path = parsed.path or "/"
+    while "//" in path:
+        path = path.replace("//", "/")
+    clean_path = path.rstrip("/") or "/"
+
+    filtered_params = [
+        (k, v)
+        for k, v in parse_qsl(parsed.query, keep_blank_values=False)
+        if not k.lower().startswith("utm_") and k.lower() not in _TRACKING_QUERY_PARAMS
+    ]
+    filtered_params.sort(key=lambda item: (item[0].lower(), item[1]))
+    clean_query = urlencode(filtered_params)
+
+    return urlunparse((scheme, netloc, clean_path, "", clean_query, ""))
 
 
 def content_sha256(text: str) -> str:
@@ -69,7 +161,7 @@ class SourceManager:
         client_kwargs: dict[str, object] = {
             "headers": headers,
             "timeout": self.timeout_seconds,
-            "follow_redirects": True,
+            "follow_redirects": False,
         }
         if self.transport is not None:
             client_kwargs["transport"] = self.transport
@@ -132,13 +224,17 @@ class SourceManager:
             robots_url = f"{origin}/robots.txt"
             parser = RobotFileParser()
             try:
-                resp = self._client.get(robots_url, timeout=8.0)
+                validate_public_http_url(
+                    robots_url,
+                    allow_unresolvable_mock=self.transport is not None,
+                )
+                resp = self._client.get(robots_url, timeout=8.0, follow_redirects=False)
                 if resp.status_code == 200:
                     parser.parse(resp.text.splitlines())
                     self._robots_cache[origin] = parser
                 else:
                     self._robots_cache[origin] = None
-            except httpx.HTTPError:
+            except (httpx.HTTPError, SSRFBlockedError):
                 self._robots_cache[origin] = None
 
         cached = self._robots_cache[origin]
@@ -157,22 +253,53 @@ class SourceManager:
         params: dict[str, object] | None = None,
         headers: dict[str, str] | None = None,
         check_robots: bool = True,
+        max_redirects: int = 3,
     ) -> httpx.Response:
-        """Perform a rate-limited GET request with retries and robots.txt enforcement."""
+        """Perform a rate-limited GET request with SSRF validation, safe redirects, retries, and robots.txt."""
         if not self.is_enabled(platform_key):
             raise RuntimeError(f"Platform '{platform_key}' is disabled in configuration.")
 
-        if check_robots and not self.is_allowed_by_robots(platform_key, url):
-            raise PermissionError(f"Blocked by robots.txt for {url}")
+        allow_mock = self.transport is not None
+        current_url = validate_public_http_url(url, allow_unresolvable_mock=allow_mock)
+
+        if check_robots and not self.is_allowed_by_robots(platform_key, current_url):
+            raise PermissionError(f"Blocked by robots.txt for {current_url}")
 
         metrics = self._metrics_for(platform_key)
         last_exc: Exception | None = None
 
         for attempt in range(self.max_retries + 1):
-            self._respect_rate_limit(platform_key)
-            metrics.requests_made += 1
+            hop_url = current_url
+            hop_params = params
             try:
-                response = self._client.get(url, params=params, headers=headers)
+                for hop in range(max_redirects + 1):
+                    validate_public_http_url(hop_url, allow_unresolvable_mock=allow_mock)
+                    self._respect_rate_limit(platform_key)
+                    metrics.requests_made += 1
+                    response = self._client.get(
+                        hop_url,
+                        params=hop_params,
+                        headers=headers,
+                        follow_redirects=False,
+                    )
+                    if response.status_code in (301, 302, 303, 307, 308):
+                        location = response.headers.get("location")
+                        if not location:
+                            raise SSRFBlockedError("Redirect response missing Location header.")
+                        if hop >= max_redirects:
+                            raise SSRFBlockedError("Exceeded maximum redirect hops.")
+                        hop_url = validate_public_http_url(
+                            urljoin(hop_url, location),
+                            allow_unresolvable_mock=allow_mock,
+                        )
+                        hop_params = None
+                        if check_robots and not self.is_allowed_by_robots(platform_key, hop_url):
+                            raise PermissionError(f"Blocked by robots.txt for {hop_url}")
+                        continue
+                    break
+            except SSRFBlockedError:
+                metrics.errors += 1
+                raise
             except httpx.HTTPError as exc:
                 last_exc = exc
                 if attempt < self.max_retries:
