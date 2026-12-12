@@ -163,6 +163,7 @@ def build_opportunity_intelligence(
         "funding_breakdown": {
             "category": cat_code,
             "funding_label": _FUNDING_LABELS.get(cat_code, "unknown"),
+            "is_funding_confirmed": cat_code != "G",
             "monthly_stipend": opportunity.monthly_stipend,
             "total_compensation": opportunity.total_compensation,
             "currency": opportunity.currency,

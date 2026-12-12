@@ -102,6 +102,29 @@ def is_opportunity_expired(opportunity: Opportunity, *, reference_date: date | N
     return parsed < today
 
 
+_COUNTRY_ALIASES: dict[str, str] = {
+    "us": "united states",
+    "usa": "united states",
+    "u.s.": "united states",
+    "u.s.a.": "united states",
+    "uk": "united kingdom",
+    "gb": "united kingdom",
+    "de": "germany",
+    "ch": "switzerland",
+    "ca": "canada",
+    "in": "india",
+    "cn": "china",
+    "jp": "japan",
+    "fr": "france",
+    "sg": "singapore",
+}
+
+
+def _norm_country(val: str | None) -> str:
+    cleaned = (val or "").strip().lower()
+    return _COUNTRY_ALIASES.get(cleaned, cleaned)
+
+
 def _parse_gpa_value(gpa_str: str | None) -> tuple[float, float] | None:
     if not gpa_str:
         return None
@@ -163,7 +186,7 @@ def analyze_eligibility(
             uncertain.append("Academic level alignment requires manual verification.")
     else:
         req_text = (opportunity.academic_requirements or "").lower()
-        has_ug_req = bool(re.search(r"\bundergraduate\b", req_text))
+        has_ug_req = bool(re.search(r"\b(undergraduate|bachelor(?:'s)?)\b", req_text))
         has_grad_req = bool(re.search(r"\b(?:graduate|master|phd|doctoral)\b", req_text))
         if has_ug_req and not has_grad_req and is_user_grad and not is_user_ug:
             disqualifiers.append("Opportunity academic requirements specify undergraduate students.")
@@ -184,10 +207,10 @@ def analyze_eligibility(
             satisfied.append(f"Expected graduation year ({user.expected_graduation_year}) recorded.")
 
     # 4. Nationality, citizenship, country of residence, and international eligibility
-    user_nat = (user.nationality or "").strip().lower()
-    user_res = (user.country_of_residence or user.study_country or "").strip().lower()
-    opp_country = (opportunity.country or "").strip().lower()
-    elig_nats = [n.strip().lower() for n in (opportunity.eligible_nationalities or []) if n.strip()]
+    user_nat = _norm_country(user.nationality)
+    user_res = _norm_country(user.country_of_residence or user.study_country)
+    opp_country = _norm_country(opportunity.country)
+    elig_nats = [_norm_country(n) for n in (opportunity.eligible_nationalities or []) if n.strip()]
 
     if elig_nats:
         if user_nat:
@@ -259,13 +282,24 @@ def analyze_eligibility(
             else:
                 uncertain.append(f"GPA scale conversion required (user {u_val}/{u_scale} vs required {o_val}/{o_scale}).")
 
-    # 8. Prior research experience requirement check
+    # 8. Prior research experience requirement check (respect negations)
     req_lower = (opportunity.academic_requirements or "").lower() + " " + (opportunity.description or "").lower()
-    if "prior research experience required" in req_lower or "previous research experience required" in req_lower:
+    has_negated_prior = bool(
+        re.search(r"\b(?:no|not|without)\s+prior\s+research\s+experience\s+required\b", req_lower)
+        or "prior research experience: none" in req_lower
+    )
+    if not has_negated_prior and (
+        "prior research experience required" in req_lower
+        or "previous research experience required" in req_lower
+    ):
         if user.has_prior_research or (user.previous_research_experience or []):
             satisfied.append("Satisfies stated prior research experience requirement.")
         else:
             disqualifiers.append("Requires prior formal research experience, which is not documented.")
+
+    # 8b. Age restriction check
+    if opportunity.age_restriction:
+        uncertain.append(f"Age restriction specified ({opportunity.age_restriction}); verify applicant eligibility.")
 
     # 9. Required technical skills check (informational unless mandatory)
     opp_skills = [s.lower() for s in (opportunity.required_skills or [])]
@@ -278,15 +312,17 @@ def analyze_eligibility(
             uncertain.append("None of the opportunity's listed technical skills are directly demonstrated.")
 
     # Determine final classification (never assume missing info == eligible)
-    total_checks = len(satisfied) + len(uncertain) + len(disqualifiers)
     if disqualifiers:
         status = INELIGIBLE
-    elif len(missing) >= 3 and len(satisfied) == 0:
+    elif len(missing) >= 3 and len(satisfied) <= 1 and not uncertain:
         status = INSUFFICIENT_INFORMATION
     elif uncertain or len(missing) >= 2:
-        status = ELIGIBILITY_UNCERTAIN if uncertain else LIKELY_ELIGIBLE
-        if len(satisfied) == 0 and len(missing) >= 2:
+        if uncertain:
+            status = ELIGIBILITY_UNCERTAIN
+        elif len(missing) > len(satisfied):
             status = INSUFFICIENT_INFORMATION
+        else:
+            status = LIKELY_ELIGIBLE
     elif len(satisfied) >= 2 and not missing:
         status = ELIGIBLE
     elif len(satisfied) >= 1:

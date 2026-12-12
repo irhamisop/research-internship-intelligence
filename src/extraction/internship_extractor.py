@@ -93,7 +93,8 @@ def extract_opportunity(
         grad_elig = True
 
     deadline_match = re.search(
-        r"(?:deadline|apply by|closing date|applications? due)[:\s]+([A-Za-z0-9,\-\s]{4,32}\d{4})",
+        r"(?:deadline|apply by|closing date|applications? due)[:\s]+"
+        r"(\d{4}-\d{2}-\d{2}|[A-Za-z0-9,\-\s]{4,32}\d{4})",
         text,
         re.IGNORECASE,
     )
@@ -120,6 +121,7 @@ def extract_opportunity(
         accommodation_covered=funding.accommodation_covered,
         meals_covered=funding.meals_covered,
         international_flights_covered=funding.international_flights_covered,
+        insurance_covered=funding.insurance_covered,
         visa_assistance=funding.visa_assistance,
         programme_fees_covered=funding.programme_fees_covered,
         duration_text=fields.duration_text,

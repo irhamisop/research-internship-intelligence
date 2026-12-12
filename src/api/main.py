@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import math
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -476,14 +477,20 @@ def create_app(
         user = repo.get_user_profile(user_id)
         if user is None:
             raise HTTPException(status_code=404, detail="User profile not found")
+        if not user.is_active:
+            raise HTTPException(status_code=403, detail="User profile is inactive")
         valid_keys = set(cfg.scoring.weights.model_dump().keys())
         cleaned = {
             k: float(v)
             for k, v in payload.weights.items()
-            if k in valid_keys and isinstance(v, (int, float)) and v >= 0
+            if k in valid_keys
+            and isinstance(v, (int, float))
+            and not isinstance(v, bool)
+            and math.isfinite(float(v))
+            and float(v) >= 0
         }
-        if not cleaned:
-            raise HTTPException(status_code=400, detail="No valid non-negative scoring weights provided")
+        if not cleaned or sum(cleaned.values()) <= 0:
+            raise HTTPException(status_code=400, detail="Provide valid positive scoring weights")
         user.custom_scoring_weights = cleaned
         session.flush()
         from src.matching.scoring import resolve_weights
@@ -533,6 +540,15 @@ def create_app(
             raise HTTPException(status_code=404, detail="User profile not found")
         if not user.is_active or not (user.privacy_settings or {}).get("allow_profile_for_matching", True):
             raise HTTPException(status_code=403, detail="User privacy settings prohibit matching")
+        valid_statuses = {
+            "eligible",
+            "likely_eligible",
+            "eligibility_uncertain",
+            "ineligible",
+            "insufficient_information",
+        }
+        if eligibility_status and eligibility_status not in valid_statuses:
+            raise HTTPException(status_code=400, detail=f"Invalid eligibility_status '{eligibility_status}'")
         matches = repo.list_opportunity_matches(
             user_id, eligibility_status=eligibility_status, min_score=min_score, limit=limit
         )
