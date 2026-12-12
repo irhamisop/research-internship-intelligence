@@ -50,7 +50,51 @@ def _sanitize_text(raw: str) -> str:
     return "".join(ch for ch in raw if ch in ("\n", "\r", "\t") or ord(ch) >= 32)
 
 
-def extract_text_from_bytes(filename: str, content: bytes) -> str:
+DEFAULT_MAX_DOCX_UNCOMPRESSED_BYTES = 10 * 1024 * 1024
+_MAX_DOCX_COMPRESSION_RATIO = 100
+
+
+def _read_zip_entry_bounded(
+    zf: zipfile.ZipFile,
+    member_name: str,
+    max_bytes: int,
+) -> bytes:
+    """Read a ZIP member with strict uncompressed size and compression ratio bounds."""
+    info = zf.getinfo(member_name)
+    if info.file_size > max_bytes:
+        raise ValueError(
+            f"DOCX entry '{member_name}' uncompressed size ({info.file_size} bytes) "
+            f"exceeds maximum allowed {max_bytes} bytes."
+        )
+    if (
+        info.compress_size > 0
+        and info.file_size > 1_000_000
+        and (info.file_size / info.compress_size) > _MAX_DOCX_COMPRESSION_RATIO
+    ):
+        raise ValueError("DOCX entry rejected due to suspicious compression ratio.")
+
+    chunks: list[bytes] = []
+    total = 0
+    with zf.open(info, "r") as stream:
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(
+                    f"DOCX entry '{member_name}' exceeded maximum uncompressed size of {max_bytes} bytes."
+                )
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def extract_text_from_bytes(
+    filename: str,
+    content: bytes,
+    *,
+    max_docx_uncompressed_bytes: int = DEFAULT_MAX_DOCX_UNCOMPRESSED_BYTES,
+) -> str:
     """Extract plain text from .txt, .md, .json, .docx, or .pdf files."""
     if not content:
         return ""
@@ -69,7 +113,11 @@ def extract_text_from_bytes(filename: str, content: bytes) -> str:
     if ext == ".docx":
         try:
             with zipfile.ZipFile(io.BytesIO(content)) as zf:
-                xml_bytes = zf.read("word/document.xml")
+                xml_bytes = _read_zip_entry_bounded(
+                    zf, "word/document.xml", max_docx_uncompressed_bytes
+                )
+            if b"<!DOCTYPE" in xml_bytes or b"<!ENTITY" in xml_bytes:
+                raise ValueError("DOCX XML contains disallowed DOCTYPE or ENTITY declarations.")
             root = ET.fromstring(xml_bytes)
             paragraphs: list[str] = []
             for para in root.iter():

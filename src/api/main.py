@@ -7,9 +7,11 @@ import binascii
 import math
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -28,6 +30,12 @@ from src.api.auth import (
     resolve_jwt_secret,
     user_public_summary,
     verify_password,
+)
+from src.api.security import (
+    InMemoryRateLimiter,
+    SecurityHeadersAndRateLimitMiddleware,
+    enforce_single_process_beta,
+    parse_cors_origins,
 )
 from src.config import ProjectConfig, load_config
 from src.database.connection import DatabaseManager, get_database_manager
@@ -99,6 +107,8 @@ def create_app(
     """Create and configure the FastAPI application instance."""
     cfg = config or load_config()
     jwt_secret = resolve_jwt_secret(cfg.settings)
+    enforce_single_process_beta(cfg.settings)
+    cors_origins = parse_cors_origins(cfg.settings.rii_cors_origins)
     manager = db_manager or get_database_manager(cfg.settings.rii_database_url)
 
     @asynccontextmanager
@@ -118,6 +128,26 @@ def create_app(
     application.state.config = cfg
     application.state.db_manager = manager
     application.state.jwt_secret = jwt_secret
+
+    rate_limiter = (
+        InMemoryRateLimiter(
+            auth_per_minute=cfg.settings.rii_rate_limit_auth_per_minute,
+            default_per_minute=cfg.settings.rii_rate_limit_default_per_minute,
+        )
+        if cfg.settings.rii_rate_limit_enabled
+        else None
+    )
+    application.add_middleware(
+        SecurityHeadersAndRateLimitMiddleware,
+        rate_limiter=rate_limiter,
+    )
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
 
     def get_db() -> Any:
         with manager.session_scope() as session:
@@ -503,7 +533,24 @@ def create_app(
         session: Session = Depends(get_db),
     ) -> dict[str, Any]:
         verify_user_access(user_id, current_user)
+        safe_filename = Path(payload.filename).name.strip()
+        if not safe_filename or safe_filename != payload.filename.strip():
+            raise HTTPException(status_code=400, detail="Invalid filename")
+        allowed_extensions = {".txt", ".md", ".csv", ".json", ".docx", ".pdf"}
+        if Path(safe_filename).suffix.lower() not in allowed_extensions:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported file extension. Allowed: {sorted(allowed_extensions)}",
+            )
+
+        max_upload_bytes = cfg.settings.rii_max_upload_bytes
         if payload.content_base64:
+            max_b64_len = math.ceil(max_upload_bytes * 4 / 3) + 4
+            if len(payload.content_base64) > max_b64_len:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Uploaded document exceeds maximum size of {max_upload_bytes} bytes",
+                )
             try:
                 raw_bytes = base64.b64decode(payload.content_base64, validate=True)
             except (binascii.Error, ValueError) as exc:
@@ -513,17 +560,26 @@ def create_app(
         else:
             raise HTTPException(status_code=400, detail="Provide content_text or content_base64")
 
+        if len(raw_bytes) > max_upload_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded document exceeds maximum size of {max_upload_bytes} bytes",
+            )
+
         svc = UserProfileService(session, cfg)
         try:
             doc = svc.upload_and_parse_document(
                 user_id,
-                filename=payload.filename,
+                filename=safe_filename,
                 content_bytes=raw_bytes,
                 document_type=payload.document_type,
                 mime_type=payload.mime_type,
             )
         except ValueError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            msg = str(exc)
+            if "not found" in msg.lower():
+                raise HTTPException(status_code=404, detail=msg) from exc
+            raise HTTPException(status_code=413, detail=msg) from exc
         return {
             "document_id": doc.id,
             "filename": doc.filename,

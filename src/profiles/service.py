@@ -305,7 +305,16 @@ class UserProfileService:
         if profile is None:
             raise ValueError(f"User profile {user_id} not found")
 
-        raw_text = extract_text_from_bytes(filename, content_bytes)
+        max_docx_bytes = (
+            self.config.settings.rii_max_docx_uncompressed_bytes
+            if self.config is not None
+            else 10 * 1024 * 1024
+        )
+        raw_text = extract_text_from_bytes(
+            filename,
+            content_bytes,
+            max_docx_uncompressed_bytes=max_docx_bytes,
+        )
         parsed = parse_cv_text(raw_text)
         store_raw = (profile.privacy_settings or {}).get("store_cv_raw_text", True)
 
