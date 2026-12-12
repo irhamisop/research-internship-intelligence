@@ -405,12 +405,25 @@ def test_supervisor_matching_deduplication_and_conflicting_evidence(tmp_path: Pa
 def test_milestone4_api_cli_and_user_deletion_cascade(tmp_path: Path, monkeypatch) -> None:
     """End-to-end test of Milestone 4 API endpoints, CLI match command, and cascading deletion."""
     cfg, manager, db_url = _setup_env(tmp_path)
+    cfg.settings.rii_env = "test"
     app = create_app(config=cfg, db_manager=manager)
     client = TestClient(app)
+
+    reg = client.post(
+        "/auth/register",
+        json={
+            "email": "samira@example.edu",
+            "password": "SamiraStrongPassword1!",
+            "full_name": "Samira Khan",
+        },
+    )
+    assert reg.status_code == 201
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
 
     # Onboard user
     resp = client.post(
         "/users/onboard",
+        headers=headers,
         json={
             "full_name": "Samira Khan",
             "nationality": "Pakistan",
@@ -423,7 +436,7 @@ def test_milestone4_api_cli_and_user_deletion_cascade(tmp_path: Path, monkeypatc
             "funding_requirement": "fully_funded",
         },
     )
-    assert resp.status_code == 201
+    assert resp.status_code == 200
     user_id = resp.json()["user_id"]
 
     # Seed opportunity & professor
@@ -468,23 +481,28 @@ def test_milestone4_api_cli_and_user_deletion_cascade(tmp_path: Path, monkeypatc
     assert opp_resp.json()["funding_breakdown"]["funding_label"] == "fully_funded"
 
     # 2. Run matching & ranking
-    run_resp = client.post(f"/users/{user_id}/matches/run", json={"exclude_ineligible": True})
+    run_resp = client.post(
+        f"/users/{user_id}/matches/run",
+        headers=headers,
+        json={"exclude_ineligible": True},
+    )
     assert run_resp.status_code == 200
     assert run_resp.json()["returned"] == 1
     assert run_resp.json()["matches"][0]["rank"] == 1
 
     # 3. List & single match endpoints
-    list_resp = client.get(f"/users/{user_id}/matches")
+    list_resp = client.get(f"/users/{user_id}/matches", headers=headers)
     assert list_resp.status_code == 200
     assert len(list_resp.json()) == 1
 
-    single_resp = client.get(f"/users/{user_id}/matches/{opp_id}")
+    single_resp = client.get(f"/users/{user_id}/matches/{opp_id}", headers=headers)
     assert single_resp.status_code == 200
     assert single_resp.json()["scores"]["technical_skills"] == 100.0
 
     # 4. Custom scoring weights endpoint
     w_resp = client.patch(
         f"/users/{user_id}/scoring-weights",
+        headers=headers,
         json={"weights": {"research_interest_alignment": 50, "funding_suitability": 50}},
     )
     assert w_resp.status_code == 200
@@ -492,10 +510,10 @@ def test_milestone4_api_cli_and_user_deletion_cascade(tmp_path: Path, monkeypatc
     assert round(sum(w_resp.json()["normalized_weights"].values()), 1) == 100.0
 
     # 5. Supervisor matching endpoints
-    sup_run = client.post(f"/users/{user_id}/supervisor-matches/run")
+    sup_run = client.post(f"/users/{user_id}/supervisor-matches/run", headers=headers)
     assert sup_run.status_code == 200
     assert sup_run.json()["matches"][0]["name"] == "Prof. Lukas Weber"
-    sup_list = client.get(f"/users/{user_id}/supervisor-matches")
+    sup_list = client.get(f"/users/{user_id}/supervisor-matches", headers=headers)
     assert sup_list.status_code == 200
     assert len(sup_list.json()) == 1
 
@@ -508,12 +526,16 @@ def test_milestone4_api_cli_and_user_deletion_cascade(tmp_path: Path, monkeypatc
     assert "Prof. Lukas Weber" in cli_res.stdout
 
     # 7. Privacy block on matching
-    client.patch(f"/users/{user_id}/privacy", json={"allow_profile_for_matching": False})
-    blocked = client.post(f"/users/{user_id}/matches/run")
+    client.patch(
+        f"/users/{user_id}/privacy",
+        headers=headers,
+        json={"allow_profile_for_matching": False},
+    )
+    blocked = client.post(f"/users/{user_id}/matches/run", headers=headers)
     assert blocked.status_code == 403
 
     # 8. User deletion cascades OpportunityMatch & SupervisorMatch
-    del_resp = client.delete(f"/users/{user_id}")
+    del_resp = client.delete(f"/users/{user_id}", headers=headers)
     assert del_resp.status_code == 200
     with manager.session_scope() as session:
         assert session.scalars(select(OpportunityMatch)).all() == []

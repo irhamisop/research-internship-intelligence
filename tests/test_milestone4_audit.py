@@ -227,23 +227,40 @@ def test_discovery_to_matching_professor_link_and_malformed_records(tmp_path: Pa
 def test_api_authorization_inactive_user_and_validation(tmp_path: Path) -> None:
     """Verify inactive user blocks, invalid query/body validation, and privacy controls."""
     cfg, manager = _setup(tmp_path)
+    cfg.settings.rii_env = "test"
     app = create_app(config=cfg, db_manager=manager)
     client = TestClient(app)
 
+    reg = client.post(
+        "/auth/register",
+        json={
+            "email": "inactive@example.edu",
+            "password": "StrongPassword123!",
+            "full_name": "Inactive Test",
+        },
+    )
+    assert reg.status_code == 201
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
     resp = client.post(
         "/users/onboard",
+        headers=headers,
         json={"full_name": "Inactive Test", "educational_level": "Undergraduate"},
     )
-    assert resp.status_code == 201
+    assert resp.status_code == 200
     user_id = resp.json()["user_id"]
 
     # Invalid eligibility_status filter -> 400
-    bad_filter = client.get(f"/users/{user_id}/matches?eligibility_status=made_up_status")
+    bad_filter = client.get(
+        f"/users/{user_id}/matches?eligibility_status=made_up_status",
+        headers=headers,
+    )
     assert bad_filter.status_code == 400
 
     # Invalid/zero-sum/bool weights -> 400
     bad_weights = client.patch(
         f"/users/{user_id}/scoring-weights",
+        headers=headers,
         json={"weights": {"research_interest_alignment": 0}},
     )
     assert bad_weights.status_code == 400
@@ -255,11 +272,12 @@ def test_api_authorization_inactive_user_and_validation(tmp_path: Path) -> None:
         u.is_active = False
         session.flush()
 
-    assert client.post(f"/users/{user_id}/matches/run").status_code == 403
-    assert client.get(f"/users/{user_id}/matches").status_code == 403
-    assert client.post(f"/users/{user_id}/supervisor-matches/run").status_code == 403
-    assert client.get(f"/users/{user_id}/supervisor-matches").status_code == 403
+    assert client.post(f"/users/{user_id}/matches/run", headers=headers).status_code == 403
+    assert client.get(f"/users/{user_id}/matches", headers=headers).status_code == 403
+    assert client.post(f"/users/{user_id}/supervisor-matches/run", headers=headers).status_code == 403
+    assert client.get(f"/users/{user_id}/supervisor-matches", headers=headers).status_code == 403
     assert client.patch(
         f"/users/{user_id}/scoring-weights",
+        headers=headers,
         json={"weights": {"research_interest_alignment": 50}},
     ).status_code == 403

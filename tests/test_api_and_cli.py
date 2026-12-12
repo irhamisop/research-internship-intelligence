@@ -7,17 +7,18 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
+from src.api.auth import hash_password
 from src.api.main import create_app
 from src.config import AppSettings, load_config
 from src.database.connection import get_database_manager
-from src.database.models import CandidateProfile
+from src.database.models import CandidateProfile, UserProfile
 from src.database.repository import Repository
 from src.main import app as cli_app
 
 
 def test_api_endpoints_and_candidate_deletion(tmp_path: Path) -> None:
     db_url = f"sqlite:///{tmp_path / 'api_test.db'}"
-    cfg = load_config(settings=AppSettings(RII_DATABASE_URL=db_url))
+    cfg = load_config(settings=AppSettings(RII_DATABASE_URL=db_url, RII_ENV="test"))
     db = get_database_manager(db_url)
     db.create_tables()
 
@@ -26,6 +27,15 @@ def test_api_endpoints_and_candidate_deletion(tmp_path: Path) -> None:
             CandidateProfile(full_name="API Test Candidate", country="Canada")
         )
         cand_id = cand.id
+        admin = UserProfile(
+            email="admin@rii.test",
+            password_hash=hash_password("AdminPass123!"),
+            full_name="Admin User",
+            educational_level="PhD",
+            role="admin",
+            is_active=True,
+        )
+        session.add(admin)
 
     api_app = create_app(config=cfg, db_manager=db)
     with TestClient(api_app) as client:
@@ -37,19 +47,23 @@ def test_api_endpoints_and_candidate_deletion(tmp_path: Path) -> None:
         assert summary.status_code == 200
         assert summary.json()["total_platforms"] >= 10
 
-        stats = client.get("/stats")
+        login = client.post("/auth/login", json={"email": "admin@rii.test", "password": "AdminPass123!"})
+        assert login.status_code == 200
+        admin_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        stats = client.get("/stats", headers=admin_headers)
         assert stats.status_code == 200
         assert stats.json()["candidates"] == 1
 
-        candidates = client.get("/candidates?country=Canada")
+        candidates = client.get("/candidates?country=Canada", headers=admin_headers)
         assert candidates.status_code == 200
         assert len(candidates.json()) == 1
 
-        deleted = client.delete(f"/candidates/{cand_id}")
+        deleted = client.delete(f"/candidates/{cand_id}", headers=admin_headers)
         assert deleted.status_code == 200
         assert deleted.json()["deleted"] is True
 
-        missing = client.delete(f"/candidates/{cand_id}")
+        missing = client.delete(f"/candidates/{cand_id}", headers=admin_headers)
         assert missing.status_code == 404
 
 

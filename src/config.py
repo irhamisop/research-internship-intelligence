@@ -53,6 +53,28 @@ class AppSettings(BaseSettings):
     instagram_app_secret: str = Field(default="", alias="INSTAGRAM_APP_SECRET")
     openai_api_key: str = Field(default="", alias="OPENAI_API_KEY")
 
+    # Security & authentication settings
+    rii_jwt_secret: str = Field(default="", alias="RII_JWT_SECRET")
+    rii_jwt_algorithm: str = Field(default="HS256", alias="RII_JWT_ALGORITHM")
+    rii_jwt_expire_minutes: int = Field(default=60, ge=1, le=1440, alias="RII_JWT_EXPIRE_MINUTES")
+    rii_cors_origins: str = Field(
+        default="http://localhost:8501,http://127.0.0.1:8501",
+        alias="RII_CORS_ORIGINS",
+    )
+    rii_single_process_beta: bool = Field(default=True, alias="RII_SINGLE_PROCESS_BETA")
+    rii_web_concurrency: int = Field(default=1, ge=1, alias="RII_WEB_CONCURRENCY")
+    rii_max_upload_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, alias="RII_MAX_UPLOAD_BYTES")
+    rii_max_docx_uncompressed_bytes: int = Field(
+        default=10 * 1024 * 1024, ge=1024, alias="RII_MAX_DOCX_UNCOMPRESSED_BYTES"
+    )
+    rii_rate_limit_enabled: bool = Field(default=True, alias="RII_RATE_LIMIT_ENABLED")
+    rii_rate_limit_auth_per_minute: int = Field(
+        default=15, ge=1, alias="RII_RATE_LIMIT_AUTH_PER_MINUTE"
+    )
+    rii_rate_limit_default_per_minute: int = Field(
+        default=120, ge=1, alias="RII_RATE_LIMIT_DEFAULT_PER_MINUTE"
+    )
+
 
 class PlatformConfig(BaseModel):
     """Configuration for a single public data source."""

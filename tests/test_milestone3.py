@@ -150,14 +150,26 @@ def test_enrichment_requires_evidence_and_allows_disconnect(tmp_path) -> None:
 
 def test_milestone3_end_to_end_api_and_privacy(tmp_path) -> None:
     db_url = f"sqlite:///{tmp_path / 'm3_api.db'}"
-    cfg = load_config(settings=AppSettings(RII_DATABASE_URL=db_url))
+    cfg = load_config(settings=AppSettings(RII_DATABASE_URL=db_url, RII_ENV="test"))
     db = get_database_manager(db_url)
     db.create_tables()
     client = TestClient(create_app(config=cfg, db_manager=db))
 
+    reg = client.post(
+        "/auth/register",
+        json={
+            "email": "lukas@tum.de",
+            "password": "LukasStrongPassword1!",
+            "full_name": "Lukas Weber",
+        },
+    )
+    assert reg.status_code == 201
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
     # 1. Onboard with optional fields omitted
     resp = client.post(
         "/users/onboard",
+        headers=headers,
         json={
             "full_name": "Lukas Weber",
             "email": "lukas@tum.de",
@@ -173,7 +185,7 @@ def test_milestone3_end_to_end_api_and_privacy(tmp_path) -> None:
             "funding_requirement": "fully_funded",
         },
     )
-    assert resp.status_code == 201
+    assert resp.status_code == 200
     profile = resp.json()
     uid = profile["user_id"]
     assert profile["profile_completion_pct"] > 50
@@ -190,6 +202,7 @@ def test_milestone3_end_to_end_api_and_privacy(tmp_path) -> None:
     )
     up = client.post(
         f"/users/{uid}/documents",
+        headers=headers,
         json={"filename": "lukas_cv.txt", "content_text": cv_text, "document_type": "cv"},
     )
     assert up.status_code == 201
@@ -198,6 +211,7 @@ def test_milestone3_end_to_end_api_and_privacy(tmp_path) -> None:
 
     rev = client.post(
         f"/users/{uid}/documents/{doc_id}/review",
+        headers=headers,
         json={"corrections": {"awards": ["Deutschlandstipendium 2025"]}, "apply_to_profile": True},
     )
     assert rev.status_code == 200
@@ -206,9 +220,9 @@ def test_milestone3_end_to_end_api_and_privacy(tmp_path) -> None:
     assert updated_prof["source_attribution"]["academic_achievements"] == "cv_extracted"
 
     # 3. Edit profile & check Phase 4 matching readiness
-    patch = client.patch(f"/users/{uid}/profile", json={"gpa": "1.3"})
+    patch = client.patch(f"/users/{uid}/profile", headers=headers, json={"gpa": "1.3"})
     assert patch.status_code == 200
-    mr = client.get(f"/users/{uid}/matching-readiness")
+    mr = client.get(f"/users/{uid}/matching-readiness", headers=headers)
     assert mr.status_code == 200
     mr_data = mr.json()
     assert "SolidWorks" in mr_data["standardized_skills"]  # CAD mapped to SolidWorks
@@ -216,14 +230,18 @@ def test_milestone3_end_to_end_api_and_privacy(tmp_path) -> None:
     assert mr_data["research_experience_level"] == "early_research"
 
     # 4. Privacy controls & export & deletion
-    priv = client.patch(f"/users/{uid}/privacy", json={"store_cv_raw_text": False})
+    priv = client.patch(
+        f"/users/{uid}/privacy",
+        headers=headers,
+        json={"store_cv_raw_text": False},
+    )
     assert priv.status_code == 200
     assert priv.json()["privacy_settings"]["store_cv_raw_text"] is False
 
-    exp = client.get(f"/users/{uid}/export")
+    exp = client.get(f"/users/{uid}/export", headers=headers)
     assert exp.status_code == 200
     assert exp.json()["user_id"] == uid
 
-    dele = client.delete(f"/users/{uid}")
+    dele = client.delete(f"/users/{uid}", headers=headers)
     assert dele.status_code == 200
-    assert client.get(f"/users/{uid}/profile").status_code == 404
+    assert client.get(f"/users/{uid}/profile", headers=headers).status_code == 401

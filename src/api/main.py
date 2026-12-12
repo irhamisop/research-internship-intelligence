@@ -6,17 +6,38 @@ import base64
 import binascii
 import math
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src import __version__
+from src.api.auth import (
+    LoginRequest,
+    RegisterRequest,
+    TokenResponse,
+    authenticate_user_from_claims,
+    create_access_token,
+    find_user_by_email,
+    get_token_claims,
+    hash_password,
+    resolve_jwt_secret,
+    user_public_summary,
+    verify_password,
+)
 from src.config import ProjectConfig, load_config
 from src.database.connection import DatabaseManager, get_database_manager
-from src.database.models import FundingCategory, UserDocument, WorkArrangement
+from src.database.models import (
+    FundingCategory,
+    RevokedToken,
+    UserDocument,
+    UserProfile,
+    WorkArrangement,
+)
 from src.database.repository import Repository
 from src.discovery.search_engine import DiscoveryEngine
 from src.discovery.source_manager import SourceManager
@@ -67,12 +88,17 @@ class ScoringWeightsPayload(BaseModel):
     weights: dict[str, float] = Field(default_factory=dict)
 
 
+class AdminUserStatusPayload(BaseModel):
+    is_active: bool
+
+
 def create_app(
     config: ProjectConfig | None = None,
     db_manager: DatabaseManager | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application instance."""
     cfg = config or load_config()
+    jwt_secret = resolve_jwt_secret(cfg.settings)
     manager = db_manager or get_database_manager(cfg.settings.rii_database_url)
 
     @asynccontextmanager
@@ -91,14 +117,143 @@ def create_app(
     )
     application.state.config = cfg
     application.state.db_manager = manager
+    application.state.jwt_secret = jwt_secret
 
     def get_db() -> Any:
         with manager.session_scope() as session:
             yield session
 
+    def get_current_user(
+        claims: dict[str, Any] = Depends(get_token_claims),
+        session: Session = Depends(get_db),
+    ) -> UserProfile:
+        return authenticate_user_from_claims(session, claims)
+
+    def require_admin(current_user: UserProfile = Depends(get_current_user)) -> UserProfile:
+        if (current_user.role or "student") != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Administrator privileges required",
+            )
+        return current_user
+
+    def verify_user_access(user_id: int, current_user: UserProfile) -> None:
+        if current_user.id != user_id and (current_user.role or "student") != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to access this user's resources",
+            )
+
     @application.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__, "env": cfg.settings.rii_env}
+
+    # ------------------------------------------------------------------
+    # Milestone 4.2: Authentication & Account Lifecycle
+    # ------------------------------------------------------------------
+    @application.post("/auth/register", status_code=201, response_model=TokenResponse)
+    def register(
+        payload: RegisterRequest,
+        session: Session = Depends(get_db),
+    ) -> TokenResponse:
+        existing = find_user_by_email(session, payload.email)
+        if existing is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account with this email already exists",
+            )
+        user = UserProfile(
+            email=payload.email,
+            password_hash=hash_password(payload.password),
+            full_name=payload.full_name,
+            educational_level=payload.educational_level,
+            role="student",
+            is_active=True,
+            token_version=1,
+            privacy_settings={
+                "store_cv_raw_text": True,
+                "allow_public_enrichment": True,
+                "allow_profile_for_matching": True,
+            },
+        )
+        session.add(user)
+        try:
+            session.flush()
+        except IntegrityError as exc:
+            session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account with this email already exists",
+            ) from exc
+
+        token, _jti, _exp = create_access_token(
+            user,
+            secret=jwt_secret,
+            algorithm=cfg.settings.rii_jwt_algorithm,
+            expire_minutes=cfg.settings.rii_jwt_expire_minutes,
+        )
+        return TokenResponse(
+            access_token=token,
+            expires_in=cfg.settings.rii_jwt_expire_minutes * 60,
+            user=user_public_summary(user),
+        )
+
+    @application.post("/auth/login", response_model=TokenResponse)
+    def login(
+        payload: LoginRequest,
+        session: Session = Depends(get_db),
+    ) -> TokenResponse:
+        user = find_user_by_email(session, payload.email)
+        if user is None or not verify_password(payload.password, user.password_hash):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid email or password",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="User account is inactive",
+            )
+        token, _jti, _exp = create_access_token(
+            user,
+            secret=jwt_secret,
+            algorithm=cfg.settings.rii_jwt_algorithm,
+            expire_minutes=cfg.settings.rii_jwt_expire_minutes,
+        )
+        return TokenResponse(
+            access_token=token,
+            expires_in=cfg.settings.rii_jwt_expire_minutes * 60,
+            user=user_public_summary(user),
+        )
+
+    @application.post("/auth/logout")
+    def logout(
+        claims: dict[str, Any] = Depends(get_token_claims),
+        current_user: UserProfile = Depends(get_current_user),
+        session: Session = Depends(get_db),
+    ) -> dict[str, bool]:
+        jti = claims.get("jti")
+        exp_ts = claims.get("exp")
+        expires_at = (
+            datetime.fromtimestamp(int(exp_ts), tz=UTC)
+            if exp_ts is not None
+            else datetime.now(UTC)
+        )
+        if jti and session.get(RevokedToken, jti) is None:
+            session.add(
+                RevokedToken(
+                    jti=jti,
+                    user_profile_id=current_user.id,
+                    expires_at=expires_at,
+                )
+            )
+            session.flush()
+        return {"logged_out": True}
+
+    @application.get("/auth/me")
+    def auth_me(current_user: UserProfile = Depends(get_current_user)) -> dict[str, Any]:
+        return user_public_summary(current_user)
 
     @application.get("/config/summary")
     def config_summary() -> dict[str, Any]:
@@ -112,8 +267,36 @@ def create_app(
         }
 
     @application.get("/stats")
-    def stats(session: Session = Depends(get_db)) -> dict[str, int]:
+    def stats(
+        session: Session = Depends(get_db),
+        _admin: UserProfile = Depends(require_admin),
+    ) -> dict[str, int]:
         return Repository(session).get_counts()
+
+    @application.get("/admin/users")
+    def admin_list_users(
+        limit: int = Query(default=50, ge=1, le=200),
+        session: Session = Depends(get_db),
+        _admin: UserProfile = Depends(require_admin),
+    ) -> list[dict[str, Any]]:
+        users = session.scalars(select(UserProfile).limit(limit)).all()
+        return [user_public_summary(u) for u in users]
+
+    @application.patch("/admin/users/{user_id}/status")
+    def admin_update_user_status(
+        user_id: int,
+        payload: AdminUserStatusPayload,
+        session: Session = Depends(get_db),
+        _admin: UserProfile = Depends(require_admin),
+    ) -> dict[str, Any]:
+        user = session.get(UserProfile, user_id)
+        if user is None:
+            raise HTTPException(status_code=404, detail="User profile not found")
+        user.is_active = payload.is_active
+        if not payload.is_active:
+            user.token_version = int(user.token_version or 1) + 1
+        session.flush()
+        return user_public_summary(user)
 
     @application.get("/platforms")
     def list_platforms() -> list[dict[str, Any]]:
@@ -141,6 +324,7 @@ def create_app(
         country: str | None = None,
         limit: int = Query(default=50, ge=1, le=200),
         session: Session = Depends(get_db),
+        _admin: UserProfile = Depends(require_admin),
     ) -> list[dict[str, Any]]:
         candidates = Repository(session).list_candidates(country=country, limit=limit)
         return [
@@ -160,7 +344,11 @@ def create_app(
         ]
 
     @application.delete("/candidates/{candidate_id}")
-    def delete_candidate(candidate_id: int, session: Session = Depends(get_db)) -> dict[str, bool]:
+    def delete_candidate(
+        candidate_id: int,
+        session: Session = Depends(get_db),
+        _admin: UserProfile = Depends(require_admin),
+    ) -> dict[str, bool]:
         deleted = Repository(session).delete_candidate_profile(candidate_id)
         if not deleted:
             raise HTTPException(status_code=404, detail="Candidate profile not found")
@@ -228,6 +416,7 @@ def create_app(
         platform: str | None = None,
         limit: int = Query(default=10, ge=1, le=50),
         max_queries_per_platform: int = Query(default=2, ge=1, le=20),
+        _admin: UserProfile = Depends(require_admin),
     ) -> dict[str, Any]:
         if platform and platform not in cfg.platforms:
             raise HTTPException(status_code=400, detail=f"Unknown platform '{platform}'")
@@ -255,17 +444,26 @@ def create_app(
     # ------------------------------------------------------------------
     # Milestone 3 & Phase 4: User Onboarding, CV Intelligence & Profiles
     # ------------------------------------------------------------------
-    @application.post("/users/onboard", status_code=201)
+    @application.post("/users/onboard", status_code=200)
     def onboard_user(
         payload: OnboardingRequest,
+        current_user: UserProfile = Depends(get_current_user),
         session: Session = Depends(get_db),
     ) -> dict[str, Any]:
         svc = UserProfileService(session, cfg)
-        profile = svc.register_and_onboard(payload)
+        try:
+            profile = svc.apply_onboarding(current_user, payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         return svc.generate_profile_summary(profile.id) or {}
 
     @application.get("/users/{user_id}/profile")
-    def get_user_profile(user_id: int, session: Session = Depends(get_db)) -> dict[str, Any]:
+    def get_user_profile(
+        user_id: int,
+        current_user: UserProfile = Depends(get_current_user),
+        session: Session = Depends(get_db),
+    ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
         summary = UserProfileService(session, cfg).generate_profile_summary(user_id)
         if summary is None:
             raise HTTPException(status_code=404, detail="User profile not found")
@@ -275,8 +473,10 @@ def create_app(
     def update_user_profile(
         user_id: int,
         payload: ProfileUpdateRequest,
+        current_user: UserProfile = Depends(get_current_user),
         session: Session = Depends(get_db),
     ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
         svc = UserProfileService(session, cfg)
         updated = svc.update_profile(user_id, payload)
         if updated is None:
@@ -284,7 +484,12 @@ def create_app(
         return svc.generate_profile_summary(user_id) or {}
 
     @application.get("/users/{user_id}/readiness")
-    def get_user_readiness(user_id: int, session: Session = Depends(get_db)) -> dict[str, Any]:
+    def get_user_readiness(
+        user_id: int,
+        current_user: UserProfile = Depends(get_current_user),
+        session: Session = Depends(get_db),
+    ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
         summary = UserProfileService(session, cfg).generate_profile_summary(user_id)
         if summary is None:
             raise HTTPException(status_code=404, detail="User profile not found")
@@ -294,8 +499,10 @@ def create_app(
     def upload_user_document(
         user_id: int,
         payload: DocumentUploadPayload,
+        current_user: UserProfile = Depends(get_current_user),
         session: Session = Depends(get_db),
     ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
         if payload.content_base64:
             try:
                 raw_bytes = base64.b64decode(payload.content_base64, validate=True)
@@ -331,8 +538,10 @@ def create_app(
         user_id: int,
         document_id: int,
         payload: DocumentReviewPayload,
+        current_user: UserProfile = Depends(get_current_user),
         session: Session = Depends(get_db),
     ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
         svc = UserProfileService(session, cfg)
         try:
             doc, _profile = svc.review_and_apply_document(
@@ -351,7 +560,12 @@ def create_app(
         }
 
     @application.get("/users/{user_id}/documents")
-    def list_user_documents(user_id: int, session: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    def list_user_documents(
+        user_id: int,
+        current_user: UserProfile = Depends(get_current_user),
+        session: Session = Depends(get_db),
+    ) -> list[dict[str, Any]]:
+        verify_user_access(user_id, current_user)
         if UserProfileService(session, cfg).get_profile(user_id) is None:
             raise HTTPException(status_code=404, detail="User profile not found")
         docs = session.scalars(
@@ -371,8 +585,12 @@ def create_app(
 
     @application.delete("/users/{user_id}/documents/{document_id}")
     def delete_user_document(
-        user_id: int, document_id: int, session: Session = Depends(get_db)
+        user_id: int,
+        document_id: int,
+        current_user: UserProfile = Depends(get_current_user),
+        session: Session = Depends(get_db),
     ) -> dict[str, bool]:
+        verify_user_access(user_id, current_user)
         doc = session.get(UserDocument, document_id)
         if doc is None or doc.user_profile_id != user_id:
             raise HTTPException(status_code=404, detail="Document not found")
@@ -384,8 +602,10 @@ def create_app(
     def connect_external_profile(
         user_id: int,
         payload: ExternalProfileConnectPayload,
+        current_user: UserProfile = Depends(get_current_user),
         session: Session = Depends(get_db),
     ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
         svc = UserProfileService(session, cfg)
         sm = SourceManager(cfg)
         try:
@@ -412,8 +632,12 @@ def create_app(
 
     @application.delete("/users/{user_id}/external-profiles/{external_id}")
     def disconnect_external_profile(
-        user_id: int, external_id: int, session: Session = Depends(get_db)
+        user_id: int,
+        external_id: int,
+        current_user: UserProfile = Depends(get_current_user),
+        session: Session = Depends(get_db),
     ) -> dict[str, bool]:
+        verify_user_access(user_id, current_user)
         ok = UserProfileService(session, cfg).disconnect_external_profile(user_id, external_id)
         if not ok:
             raise HTTPException(status_code=404, detail="External profile not found")
@@ -423,8 +647,10 @@ def create_app(
     def update_user_privacy(
         user_id: int,
         payload: PrivacyUpdatePayload,
+        current_user: UserProfile = Depends(get_current_user),
         session: Session = Depends(get_db),
     ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
         updates = payload.model_dump(exclude_none=True)
         updated = UserProfileService(session, cfg).update_privacy_settings(user_id, updates)
         if updated is None:
@@ -432,21 +658,36 @@ def create_app(
         return {"user_id": user_id, "privacy_settings": updated.privacy_settings}
 
     @application.get("/users/{user_id}/export")
-    def export_user_data(user_id: int, session: Session = Depends(get_db)) -> dict[str, Any]:
+    def export_user_data(
+        user_id: int,
+        current_user: UserProfile = Depends(get_current_user),
+        session: Session = Depends(get_db),
+    ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
         data = UserProfileService(session, cfg).export_user_data(user_id)
         if data is None:
             raise HTTPException(status_code=404, detail="User profile not found")
         return data
 
     @application.delete("/users/{user_id}")
-    def delete_user_account(user_id: int, session: Session = Depends(get_db)) -> dict[str, bool]:
+    def delete_user_account(
+        user_id: int,
+        current_user: UserProfile = Depends(get_current_user),
+        session: Session = Depends(get_db),
+    ) -> dict[str, bool]:
+        verify_user_access(user_id, current_user)
         deleted = UserProfileService(session, cfg).delete_user_account(user_id)
         if not deleted:
             raise HTTPException(status_code=404, detail="User profile not found")
         return {"deleted": True}
 
     @application.get("/users/{user_id}/matching-readiness")
-    def get_matching_readiness(user_id: int, session: Session = Depends(get_db)) -> dict[str, Any]:
+    def get_matching_readiness(
+        user_id: int,
+        current_user: UserProfile = Depends(get_current_user),
+        session: Session = Depends(get_db),
+    ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
         try:
             payload = UserProfileService(session, cfg).build_matching_readiness_payload(user_id)
         except PermissionError as exc:
@@ -471,8 +712,10 @@ def create_app(
     def update_user_scoring_weights(
         user_id: int,
         payload: ScoringWeightsPayload,
+        current_user: UserProfile = Depends(get_current_user),
         session: Session = Depends(get_db),
     ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
         repo = Repository(session)
         user = repo.get_user_profile(user_id)
         if user is None:
@@ -501,8 +744,10 @@ def create_app(
     def run_opportunity_matching(
         user_id: int,
         payload: MatchRunPayload | None = None,
+        current_user: UserProfile = Depends(get_current_user),
         session: Session = Depends(get_db),
     ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
         body = payload or MatchRunPayload()
         engine = MatchingEngine(session, cfg)
         filters = MatchFilters(
@@ -532,8 +777,10 @@ def create_app(
         eligibility_status: str | None = None,
         min_score: float = Query(default=0.0, ge=0.0, le=100.0),
         limit: int = Query(default=50, ge=1, le=200),
+        current_user: UserProfile = Depends(get_current_user),
         session: Session = Depends(get_db),
     ) -> list[dict[str, Any]]:
+        verify_user_access(user_id, current_user)
         repo = Repository(session)
         user = repo.get_user_profile(user_id)
         if user is None:
@@ -575,8 +822,10 @@ def create_app(
     def get_single_opportunity_match(
         user_id: int,
         opportunity_id: int,
+        current_user: UserProfile = Depends(get_current_user),
         session: Session = Depends(get_db),
     ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
         engine = MatchingEngine(session, cfg)
         try:
             user = engine._require_matchable_user(user_id)
@@ -596,8 +845,10 @@ def create_app(
         accepting_only: bool = False,
         min_score: float = Query(default=0.0, ge=0.0, le=100.0),
         limit: int = Query(default=25, ge=1, le=200),
+        current_user: UserProfile = Depends(get_current_user),
         session: Session = Depends(get_db),
     ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
         engine = MatchingEngine(session, cfg)
         try:
             return engine.match_supervisors_and_labs(
@@ -618,8 +869,10 @@ def create_app(
         user_id: int,
         min_score: float = Query(default=0.0, ge=0.0, le=100.0),
         limit: int = Query(default=25, ge=1, le=200),
+        current_user: UserProfile = Depends(get_current_user),
         session: Session = Depends(get_db),
     ) -> list[dict[str, Any]]:
+        verify_user_access(user_id, current_user)
         repo = Repository(session)
         user = repo.get_user_profile(user_id)
         if user is None:
@@ -645,4 +898,8 @@ def create_app(
     return application
 
 
-app = create_app()
+def __getattr__(name: str) -> Any:
+    """Lazily instantiate default ASGI app so importing create_app() does not require env secrets."""
+    if name == "app":
+        return create_app()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

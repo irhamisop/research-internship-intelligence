@@ -236,6 +236,42 @@ class UserProfileService:
         self.session.flush()
         return profile
 
+    def apply_onboarding(self, profile: UserProfile, data: OnboardingRequest) -> UserProfile:
+        """Apply structured onboarding fields to an existing authenticated user profile."""
+        attribution = dict(profile.source_attribution or {})
+        updates = data.model_dump(exclude={"privacy_settings"})
+        for field_name, value in updates.items():
+            if field_name == "email":
+                if value is not None:
+                    normalized = value.strip().lower()
+                    if normalized and normalized != (profile.email or "").strip().lower():
+                        existing = self.session.scalar(
+                            select(UserProfile).where(
+                                UserProfile.email == normalized,
+                                UserProfile.id != profile.id,
+                            )
+                        )
+                        if existing is not None:
+                            raise ValueError("Email address is already in use")
+                        profile.email = normalized
+                        attribution["email"] = "user_provided"
+                continue
+            if value not in (None, [], {}, "") or field_name == "educational_level":
+                setattr(profile, field_name, value)
+                if field_name == "country_of_residence":
+                    profile.study_country = value
+                attribution[field_name] = "user_provided"
+
+        if data.privacy_settings:
+            merged_privacy = dict(profile.privacy_settings or {})
+            merged_privacy.update(data.privacy_settings)
+            profile.privacy_settings = merged_privacy
+
+        profile.source_attribution = attribution
+        _sync_derived_fields(profile, self.config)
+        self.session.flush()
+        return profile
+
     def get_profile(self, user_id: int) -> UserProfile | None:
         return self.session.get(UserProfile, user_id)
 

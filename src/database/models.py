@@ -452,6 +452,9 @@ class UserProfile(Base):
     # Milestone 3: Structured Onboarding, Academic/Research Profile & Privacy Controls
     full_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    role: Mapped[str] = mapped_column(String(32), default="student", server_default="student")
+    token_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     country_of_residence: Mapped[str | None] = mapped_column(String(128), nullable=True)
     nationality: Mapped[str | None] = mapped_column(String(128), nullable=True)
     expected_graduation_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -564,6 +567,19 @@ class SchemaMigration(Base):
     version: Mapped[str] = mapped_column(String(64), primary_key=True)
     description: Mapped[str] = mapped_column(String(255))
     applied_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RevokedToken(Base):
+    """Milestone 4.2: Tracks explicitly logged-out/revoked JWT IDs until expiry."""
+
+    __tablename__ = "revoked_tokens"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_profile_id: Mapped[int | None] = mapped_column(
+        ForeignKey("user_profiles.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    revoked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
 class OpportunityMatch(Base):

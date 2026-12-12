@@ -17,6 +17,7 @@ class MigrationStep:
     version: str
     description: str
     apply: Callable[[Engine], None]
+    rollback: Callable[[Engine], None] | None = None
 
 
 def _add_missing_columns(
@@ -139,6 +140,72 @@ def _migration_003_m4_matching_and_opportunity_intel(engine: Engine) -> None:
     )
 
 
+def _migration_004_m42_auth_and_security(engine: Engine) -> None:
+    """Add authentication columns, safe email uniqueness index, and revoked_tokens table."""
+    _add_missing_columns(
+        engine,
+        "user_profiles",
+        [
+            ("password_hash", "VARCHAR(255)"),
+            ("role", "VARCHAR(32) DEFAULT 'student'"),
+            ("token_version", "INTEGER DEFAULT 1"),
+        ],
+    )
+
+    inspector = inspect(engine)
+    if inspector.has_table("user_profiles"):
+        with engine.begin() as conn:
+            duplicates = conn.execute(
+                text(
+                    "SELECT LOWER(TRIM(email)) AS norm_email, COUNT(*) AS cnt "
+                    "FROM user_profiles "
+                    "WHERE email IS NOT NULL AND TRIM(email) != '' "
+                    "GROUP BY LOWER(TRIM(email)) "
+                    "HAVING COUNT(*) > 1"
+                )
+            ).fetchall()
+            if duplicates:
+                dup_list = ", ".join(f"{row[0]} ({row[1]})" for row in duplicates)
+                raise RuntimeError(
+                    "Cannot add email uniqueness constraint: duplicate non-null emails exist "
+                    f"in user_profiles: {dup_list}. Resolve duplicates manually without deleting "
+                    "or silently merging accounts."
+                )
+
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_user_profiles_email_lower "
+                    "ON user_profiles (LOWER(TRIM(email))) "
+                    "WHERE email IS NOT NULL AND TRIM(email) != ''"
+                )
+            )
+
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS revoked_tokens ("
+                "jti VARCHAR(64) PRIMARY KEY, "
+                "user_profile_id INTEGER REFERENCES user_profiles(id) ON DELETE CASCADE, "
+                "revoked_at DATETIME, "
+                "expires_at DATETIME"
+                ")"
+            )
+        )
+
+
+def _rollback_004_m42_auth_and_security(engine: Engine) -> None:
+    """Reverse migration 004: drop email unique index, revoked_tokens, and auth columns."""
+    inspector = inspect(engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP INDEX IF EXISTS uq_user_profiles_email_lower"))
+        conn.execute(text("DROP TABLE IF EXISTS revoked_tokens"))
+        if inspector.has_table("user_profiles"):
+            existing = {col["name"] for col in inspector.get_columns("user_profiles")}
+            for col_name in ("token_version", "role", "password_hash"):
+                if col_name in existing:
+                    conn.execute(text(f"ALTER TABLE user_profiles DROP COLUMN {col_name}"))
+
+
 MIGRATIONS: list[MigrationStep] = [
     MigrationStep(
         version="001_m25_verification_and_evidence",
@@ -154,6 +221,12 @@ MIGRATIONS: list[MigrationStep] = [
         version="003_m4_matching_and_opportunity_intel",
         description="Add Milestone 4 opportunity intelligence fields and match persistence tables",
         apply=_migration_003_m4_matching_and_opportunity_intel,
+    ),
+    MigrationStep(
+        version="004_m42_auth_and_security",
+        description="Add Milestone 4.2 authentication columns, case-insensitive email uniqueness, and token revocation",
+        apply=_migration_004_m42_auth_and_security,
+        rollback=_rollback_004_m42_auth_and_security,
     ),
 ]
 
@@ -182,3 +255,31 @@ def run_migrations(engine: Engine) -> list[str]:
         applied.append(step.version)
 
     return applied
+
+
+def rollback_migration(engine: Engine, version: str | None = None) -> str | None:
+    """Roll back the specified migration (or latest applied migration) if reversible."""
+    with engine.begin() as conn:
+        rows = conn.execute(
+            text("SELECT version FROM schema_migrations ORDER BY applied_at DESC, version DESC")
+        ).fetchall()
+    applied_versions = [row[0] for row in rows]
+    if not applied_versions:
+        return None
+
+    target_version = version or applied_versions[0]
+    if target_version not in applied_versions:
+        return None
+
+    step_map = {step.version: step for step in MIGRATIONS}
+    step = step_map.get(target_version)
+    if step is None or step.rollback is None:
+        raise RuntimeError(f"Migration '{target_version}' does not support rollback.")
+
+    step.rollback(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text("DELETE FROM schema_migrations WHERE version = :version"),
+            {"version": target_version},
+        )
+    return target_version
