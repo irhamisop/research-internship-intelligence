@@ -269,10 +269,12 @@ class DiscoveryEngine:
                 stats.evidence_added += 1
 
         # 2. Extract and upsert laboratory & professor (only when explicit evidence exists)
+        saved_lab_id: int | None = None
         saved_prof_id: int | None = None
         lab, prof = extract_laboratory_and_professor(artifact, institution_id=first_inst_id)
         if lab is not None:
             saved_lab, _ = repo.upsert_laboratory(lab)
+            saved_lab_id = saved_lab.id
             if prof is not None:
                 prof.laboratory_id = saved_lab.id
         if prof is not None:
@@ -290,6 +292,8 @@ class DiscoveryEngine:
         # 3. Extract and upsert opportunities (with Funding A-G classification)
         opp = extract_opportunity(artifact, institution_id=first_inst_id)
         if opp is not None:
+            if opp.laboratory_id is None and saved_lab_id is not None:
+                opp.laboratory_id = saved_lab_id
             if opp.professor_id is None and saved_prof_id is not None:
                 opp.professor_id = saved_prof_id
             saved_opp, opp_created = repo.upsert_opportunity(opp)

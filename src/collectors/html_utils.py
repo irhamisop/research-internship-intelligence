@@ -23,8 +23,8 @@ class ParsedPublicPage:
     links: list[str]
 
 
-def parse_public_html(url: str, html: str, *, max_text_chars: int = 4000) -> ParsedPublicPage:
-    """Parse HTML safely, stripping scripts/styles and private email strings."""
+def parse_public_html(url: str, html: str, *, max_text_chars: int = 8000) -> ParsedPublicPage:
+    """Parse HTML safely, stripping scripts/styles/boilerplate and private email strings."""
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "noscript", "svg"]):
         tag.decompose()
@@ -35,17 +35,15 @@ def parse_public_html(url: str, html: str, *, max_text_chars: int = 4000) -> Par
     if meta_tag and meta_tag.get("content"):
         meta_desc = str(meta_tag["content"]).strip()
 
+    main_container = soup.find("main") or soup.find("article") or soup.find(attrs={"role": "main"})
+    heading_root = main_container if main_container is not None else soup
     headings = [
         h.get_text(" ", strip=True)
-        for h in soup.find_all(["h1", "h2", "h3"])
+        for h in heading_root.find_all(["h1", "h2", "h3"])
         if h.get_text(" ", strip=True)
     ][:20]
 
-    raw_text = soup.get_text(" ", strip=True)
-    # Redact email addresses to avoid persisting private PII from public pages.
-    sanitized_text = EMAIL_REGEX.sub("[redacted-email]", raw_text)
-    sanitized_text = re.sub(r"\s+", " ", sanitized_text).strip()[:max_text_chars]
-
+    # Collect links before stripping nav/footer so Apply/Eligibility/People links are preserved
     base_host = urlparse(url).netloc
     links: list[str] = []
     seen: set[str] = set()
@@ -63,8 +61,21 @@ def parse_public_html(url: str, html: str, *, max_text_chars: int = 4000) -> Par
             ):
                 seen.add(abs_url)
                 links.append(abs_url)
-        if len(links) >= 40:
+        if len(links) >= 60:
             break
+
+    # Extract clean text prioritizing main/article content over header/nav/footer boilerplate
+    raw_text = ""
+    if main_container is not None:
+        raw_text = main_container.get_text(" ", strip=True)
+    if len(raw_text) < 80:
+        for chrome in soup(["head", "nav", "footer", "aside"]):
+            chrome.decompose()
+        raw_text = soup.get_text(" ", strip=True)
+
+    # Redact email addresses to avoid persisting private PII from public pages.
+    sanitized_text = EMAIL_REGEX.sub("[redacted-email]", raw_text)
+    sanitized_text = re.sub(r"\s+", " ", sanitized_text).strip()[:max_text_chars]
 
     return ParsedPublicPage(
         url=url,

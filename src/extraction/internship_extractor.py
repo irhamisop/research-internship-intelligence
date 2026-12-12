@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 import re
 
 from src.collectors.base import CollectedArtifact
@@ -16,9 +17,13 @@ from src.database.models import (
     WorkArrangement,
 )
 from src.discovery.source_manager import canonicalize_url
-from src.extraction.evidence_extractor import extract_structured_evidence_fields
+from src.extraction.evidence_extractor import (
+    _PERSON_NOISE_WORDS,
+    extract_structured_evidence_fields,
+)
 from src.extraction.funding_extractor import extract_funding
 from src.extraction.profile_extractor import detect_pathway, extract_skills
+from src.matching.eligibility import parse_deadline_date
 
 _DISCIPLINE_KEYWORDS: dict[str, tuple[str, ...]] = {
     "Mechanical Engineering": (
@@ -212,7 +217,7 @@ def extract_opportunity(
         return None
 
     seed = artifact.raw_data.get("seed_metadata") or {}
-    text = f"{artifact.title} {artifact.raw_data.get('text_excerpt') or artifact.supporting_text}"
+    text = f"{artifact.title}\n{artifact.raw_data.get('text_excerpt') or artifact.supporting_text}"
     lower = text.lower()
     funding = extract_funding(text)
     fields = extract_structured_evidence_fields(text)
@@ -229,23 +234,83 @@ def extract_opportunity(
         work_mode = WorkArrangement.UNKNOWN
 
     open_intl: bool | None = None
-    if any(kw in lower for kw in ("international students", "worldwide", "all nationalities", "open to students from")):
+    if any(
+        kw in lower
+        for kw in (
+            "international students",
+            "open to international",
+            "worldwide",
+            "all nationalities",
+            "open to students from",
+            "open to applicants from",
+            "from any country",
+        )
+    ) or re.search(r"\binternational\s+(?:\w+\s+){0,3}students?\b", lower):
         open_intl = True
+    elif any(
+        kw in lower
+        for kw in (
+            "u.s. citizens only",
+            "us citizens only",
+            "citizenship required",
+            "domestic students only",
+        )
+    ):
+        open_intl = False
 
     ug_elig: bool | None = None
-    if re.search(r"\b(undergraduate|bachelor(?:'s)?)\b", lower):
+    if re.search(r"\b(undergraduate|bachelor(?:'s)?|bsc)\b", lower):
         ug_elig = True
     grad_elig: bool | None = None
-    if re.search(r"\b(master(?:'s)?|graduate students?|phd)\b", lower):
+    if re.search(r"\b(master(?:'s)?|msc|graduate students?|phd|doctoral)\b", lower):
         grad_elig = True
+    if "open only to undergraduate" in lower or "undergraduates only" in lower:
+        ug_elig = True
+        grad_elig = False
+    if "not open to graduate" in lower or "no graduate students" in lower:
+        grad_elig = False
 
     deadline_match = re.search(
-        r"(?:deadline|apply by|closing date|applications? due)[:\s]+"
-        r"(\d{4}-\d{2}-\d{2}|[A-Za-z0-9,\-\s]{4,32}\d{4})",
+        r"(?:deadline|apply by|closing date|applications? due|applications? close)[:\s]+"
+        r"(\d{4}-\d{2}-\d{2}|"
+        r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+        r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+        r"\s+\d{1,2}(?:,?\s+\d{4})?|"
+        r"\d{1,2}\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+        r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+        r"(?:\s+\d{4})?)",
         text,
         re.IGNORECASE,
     )
     app_deadline = deadline_match.group(1).strip() if deadline_match else None
+    parsed_dl = parse_deadline_date(app_deadline)
+    is_expired = False
+    if parsed_dl is not None and parsed_dl < datetime.now(UTC).date():
+        is_expired = True
+    elif any(
+        kw in lower
+        for kw in (
+            "applications are closed",
+            "applications are now closed",
+            "application period has closed",
+            "application window is closed",
+            "no longer accepting applications",
+            "deadline has passed",
+        )
+    ):
+        is_expired = True
+
+    req_docs: list[str] = []
+    if re.search(r"\b(?:cv|curriculum vitae|resume)\b", lower):
+        req_docs.append("CV / Resume")
+    if "transcript" in lower:
+        req_docs.append("Academic Transcript")
+    if "statement of purpose" in lower or "motivation letter" in lower or "personal statement" in lower:
+        req_docs.append("Statement of Purpose")
+    if "recommendation" in lower or "reference letter" in lower or "referee" in lower:
+        req_docs.append("Recommendation Letters")
+    if "cover letter" in lower:
+        req_docs.append("Cover Letter")
 
     seed_discs: list[str] = []
     if seed.get("discipline"):
@@ -272,6 +337,8 @@ def extract_opportunity(
         official_url=artifact.source_url,
         source_urls=source_urls,
         application_deadline=app_deadline,
+        required_documents=req_docs,
+        is_expired=is_expired,
         region=seed.get("region"),
         country=seed.get("country"),
         work_arrangement=work_mode,
@@ -309,21 +376,81 @@ def extract_opportunity(
     )
 
 
+def extract_public_professors(
+    text: str,
+    *,
+    institution_id: int | None = None,
+    laboratory_id: int | None = None,
+    source_url: str | None = None,
+    discipline: str | None = None,
+    research_areas: list[str] | None = None,
+) -> list[Professor]:
+    """Extract publicly named professors/PIs from official lab or programme text without private PII."""
+    if not text:
+        return []
+    pattern = re.compile(
+        r"\b(?:Prof\.?|Professor|Dr\.?)\s+([A-Z][a-z\-]{1,20}(?:\s+[A-Z]\.?)?(?:\s+[A-Z][a-z\-]{1,24}){1,2})"
+    )
+    lower = text.lower()
+    accepting = "unknown"
+    undergrad_ev: str | None = None
+    if any(k in lower for k in ("accepting", "looking for intern", "open position", "call for interns", "summer students")):
+        accepting = "accepting_documented"
+        undergrad_ev = text[:400]
+
+    profs: list[Professor] = []
+    seen: set[str] = set()
+    for match in pattern.finditer(text):
+        tokens = match.group(1).split()
+        while tokens and tokens[-1].lower() in _PERSON_NOISE_WORDS:
+            tokens.pop()
+        name = " ".join(tokens)
+        low_tokens = name.lower().split()
+        if len(low_tokens) < 2 or any(tok in _PERSON_NOISE_WORDS for tok in low_tokens) or "-" in name:
+            continue
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        areas = list(dict.fromkeys([*(research_areas or []), *([discipline] if discipline else [])]))[:6]
+        profs.append(
+            Professor(
+                institution_id=institution_id,
+                laboratory_id=laboratory_id,
+                full_name=name,
+                research_areas=areas,
+                lab_website=source_url,
+                official_contact_url=source_url,
+                undergrad_supervision_evidence=undergrad_ev,
+                accepting_status=accepting,
+            )
+        )
+        if len(profs) >= 10:
+            break
+    return profs
+
+
 def extract_laboratory_and_professor(
     artifact: CollectedArtifact,
     *,
     institution_id: int | None = None,
 ) -> tuple[Laboratory | None, Professor | None]:
     """Extract Laboratory and Professor records only when explicit evidence exists."""
-    text = f"{artifact.title} {artifact.raw_data.get('text_excerpt') or artifact.supporting_text}"
+    seed = artifact.raw_data.get("seed_metadata") or {}
+    text = f"{artifact.title}\n{artifact.raw_data.get('text_excerpt') or artifact.supporting_text}"
     fields = extract_structured_evidence_fields(text)
     lower = text.lower()
 
+    lab_name = (
+        seed.get("title")
+        if artifact.artifact_kind == "lab_page" and seed.get("title")
+        else fields.laboratory_name
+    )
     lab: Laboratory | None = None
-    if fields.laboratory_name and institution_id is not None:
+    if lab_name and institution_id is not None:
         lab = Laboratory(
             institution_id=institution_id,
-            name=fields.laboratory_name,
+            name=str(lab_name)[:255],
             research_areas=artifact.raw_data.get("headings", [])[:5],
             website=artifact.source_url,
             accepts_undergraduates_evidence=(
@@ -345,8 +472,19 @@ def extract_laboratory_and_professor(
             full_name=fields.supervisor_name,
             research_areas=[fields.research_topic] if fields.research_topic else ([artifact.discipline] if artifact.discipline else []),
             lab_website=artifact.source_url,
+            official_contact_url=artifact.source_url,
             undergrad_supervision_evidence=undergrad_ev,
             accepting_status=accepting,
         )
+    else:
+        profs = extract_public_professors(
+            text,
+            institution_id=institution_id,
+            source_url=artifact.source_url,
+            discipline=artifact.discipline,
+            research_areas=artifact.raw_data.get("headings", [])[:3],
+        )
+        if profs:
+            prof = profs[0]
 
     return lab, prof

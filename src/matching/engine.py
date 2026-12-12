@@ -125,6 +125,16 @@ def build_opportunity_intelligence(
         if opportunity.institution_id is not None
         else None
     )
+    laboratory = (
+        session.get(Laboratory, opportunity.laboratory_id)
+        if getattr(opportunity, "laboratory_id", None) is not None
+        else None
+    )
+    professor = (
+        session.get(Professor, opportunity.professor_id)
+        if opportunity.professor_id is not None
+        else None
+    )
     expired = is_opportunity_expired(opportunity, reference_date=reference_date)
     cat_code = (
         opportunity.funding_category.value
@@ -143,17 +153,57 @@ def build_opportunity_intelligence(
         "title": opportunity.title,
         "programme_name": opportunity.programme_name,
         "discipline": opportunity.discipline,
+        "disciplines": opportunity.disciplines or [opportunity.discipline],
+        "research_areas": opportunity.research_areas or [],
+        "description": opportunity.description,
         "institution_name": institution.name if institution else None,
+        "laboratory_id": laboratory.id if laboratory else None,
+        "laboratory_name": laboratory.name if laboratory else opportunity.laboratory_name,
+        "laboratory": (
+            {
+                "id": laboratory.id,
+                "name": laboratory.name,
+                "website": laboratory.website,
+                "research_areas": laboratory.research_areas or [],
+                "accepts_undergraduates_evidence": laboratory.accepts_undergraduates_evidence,
+            }
+            if laboratory
+            else None
+        ),
+        "professor_id": professor.id if professor else None,
+        "supervisor_name": professor.full_name if professor else opportunity.supervisor_name,
+        "professor": (
+            {
+                "id": professor.id,
+                "full_name": professor.full_name,
+                "accepting_status": professor.accepting_status,
+                "research_areas": professor.research_areas or [],
+                "lab_website": professor.lab_website,
+                "official_contact_url": professor.official_contact_url,
+            }
+            if professor
+            else None
+        ),
         "country": opportunity.country,
         "region": opportunity.region,
         "city": opportunity.city,
         "work_arrangement": work_mode,
+        "open_to_international": opportunity.open_to_international,
+        "undergraduate_eligible": opportunity.undergraduate_eligible,
+        "graduate_eligible": opportunity.graduate_eligible,
+        "academic_requirements": opportunity.academic_requirements,
+        "required_skills": opportunity.required_skills or [],
+        "duration_text": opportunity.duration_text,
         "official_url": opportunity.official_url,
+        "source_urls": opportunity.source_urls or ([opportunity.official_url] if opportunity.official_url else []),
         "application_deadline": opportunity.application_deadline,
         "application_instructions": opportunity.application_instructions,
         "required_documents": opportunity.required_documents or [],
         "source_type": opportunity.source_type or "official",
         "is_official_source": (opportunity.source_type or "official") == "official",
+        "first_discovered_at": (
+            opportunity.first_discovered_at.isoformat() if opportunity.first_discovered_at else None
+        ),
         "last_verified_at": (
             opportunity.last_verified_at.isoformat() if opportunity.last_verified_at else None
         ),
@@ -237,9 +287,13 @@ class MatchingEngine:
             else None
         )
         laboratory = (
-            self.session.get(Laboratory, professor.laboratory_id)
-            if professor is not None and professor.laboratory_id is not None
-            else None
+            self.session.get(Laboratory, opportunity.laboratory_id)
+            if getattr(opportunity, "laboratory_id", None) is not None
+            else (
+                self.session.get(Laboratory, professor.laboratory_id)
+                if professor is not None and professor.laboratory_id is not None
+                else None
+            )
         )
 
         sup_score, sup_conf, sup_expl = score_opportunity_supervisor_alignment(

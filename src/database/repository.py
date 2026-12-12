@@ -184,6 +184,16 @@ class Repository:
         self.session.flush()
         return lab, True
 
+    def list_laboratories(self, *, limit: int = 100) -> list[Laboratory]:
+        stmt = select(Laboratory).order_by(Laboratory.name.asc()).limit(limit)
+        return list(self.session.scalars(stmt).all())
+
+    def get_laboratory(self, lab_id: int) -> Laboratory | None:
+        return self.session.get(Laboratory, lab_id)
+
+    def get_professor(self, prof_id: int) -> Professor | None:
+        return self.session.get(Professor, prof_id)
+
     def add_professor(self, professor: Professor) -> Professor:
         self.session.add(professor)
         self.session.flush()
@@ -199,6 +209,14 @@ class Repository:
             existing.research_areas = list(
                 dict.fromkeys([*(existing.research_areas or []), *(professor.research_areas or [])])
             )
+            if existing.laboratory_id is None and professor.laboratory_id is not None:
+                existing.laboratory_id = professor.laboratory_id
+            if not existing.department and professor.department:
+                existing.department = professor.department
+            if not existing.lab_website and professor.lab_website:
+                existing.lab_website = professor.lab_website
+            if not existing.official_contact_url and professor.official_contact_url:
+                existing.official_contact_url = professor.official_contact_url
             if existing.accepting_status == "unknown" and professor.accepting_status != "unknown":
                 existing.accepting_status = professor.accepting_status
             if not existing.undergrad_supervision_evidence and professor.undergrad_supervision_evidence:
@@ -230,6 +248,9 @@ class Repository:
         work_arrangement: WorkArrangement | None = None,
         funding_category: FundingCategory | None = None,
         international_only: bool = False,
+        include_expired: bool = True,
+        laboratory_id: int | None = None,
+        professor_id: int | None = None,
         limit: int = 50,
     ) -> list[Opportunity]:
         stmt = select(Opportunity)
@@ -243,6 +264,12 @@ class Repository:
             stmt = stmt.where(Opportunity.funding_category == funding_category)
         if international_only:
             stmt = stmt.where(Opportunity.open_to_international.is_(True))
+        if not include_expired:
+            stmt = stmt.where(Opportunity.is_expired.is_(False))
+        if laboratory_id is not None:
+            stmt = stmt.where(Opportunity.laboratory_id == laboratory_id)
+        if professor_id is not None:
+            stmt = stmt.where(Opportunity.professor_id == professor_id)
         stmt = stmt.order_by(Opportunity.id.asc())
         rows = list(self.session.scalars(stmt).all())
         if discipline:
@@ -283,6 +310,18 @@ class Repository:
         self.session.add(application)
         self.session.flush()
         return application
+
+    def list_applications(self, user_profile_id: int, *, limit: int = 100) -> list[Application]:
+        stmt = (
+            select(Application)
+            .where(Application.user_profile_id == user_profile_id)
+            .order_by(Application.updated_at.desc(), Application.id.desc())
+            .limit(limit)
+        )
+        return list(self.session.scalars(stmt).all())
+
+    def get_application(self, application_id: int) -> Application | None:
+        return self.session.get(Application, application_id)
 
     def get_counts(self) -> dict[str, int]:
         """Return record counts across core tables for diagnostics and status views."""
@@ -589,6 +628,39 @@ class Repository:
             if opportunity.official_url and (not existing.official_url or incoming_stronger):
                 existing.official_url = opportunity.official_url
 
+            if opportunity.laboratory_id is not None and (
+                existing.laboratory_id is None or incoming_stronger
+            ):
+                existing.laboratory_id = opportunity.laboratory_id
+            if opportunity.professor_id is not None and (
+                existing.professor_id is None or incoming_stronger
+            ):
+                existing.professor_id = opportunity.professor_id
+
+            for bool_field in (
+                "open_to_international",
+                "undergraduate_eligible",
+                "graduate_eligible",
+            ):
+                inc_b = getattr(opportunity, bool_field)
+                cur_b = getattr(existing, bool_field)
+                if inc_b is not None and (cur_b is None or incoming_stronger):
+                    setattr(existing, bool_field, inc_b)
+
+            if (
+                opportunity.work_arrangement is not None
+                and opportunity.work_arrangement != WorkArrangement.UNKNOWN
+                and (existing.work_arrangement == WorkArrangement.UNKNOWN or incoming_stronger)
+            ):
+                existing.work_arrangement = opportunity.work_arrangement
+
+            if opportunity.is_expired and not existing.is_expired:
+                existing.is_expired = True
+
+            existing.required_documents = list(
+                dict.fromkeys([*(existing.required_documents or []), *(opportunity.required_documents or [])])
+            )
+
             if (
                 existing.funding_category == FundingCategory.G
                 and opportunity.funding_category != FundingCategory.G
@@ -631,12 +703,14 @@ class Repository:
             )
             if opportunity.first_discovered_at and (
                 existing.first_discovered_at is None
-                or opportunity.first_discovered_at < existing.first_discovered_at
+                or opportunity.first_discovered_at.replace(tzinfo=None)
+                < existing.first_discovered_at.replace(tzinfo=None)
             ):
                 existing.first_discovered_at = opportunity.first_discovered_at
             if opportunity.last_verified_at and (
                 existing.last_verified_at is None
-                or opportunity.last_verified_at > existing.last_verified_at
+                or opportunity.last_verified_at.replace(tzinfo=None)
+                > existing.last_verified_at.replace(tzinfo=None)
             ):
                 existing.last_verified_at = opportunity.last_verified_at
             self.session.flush()

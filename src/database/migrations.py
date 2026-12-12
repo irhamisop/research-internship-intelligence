@@ -240,6 +240,50 @@ def _rollback_005_m43_multidisciplinary_opportunities(engine: Engine) -> None:
                     conn.execute(text(f"ALTER TABLE opportunities DROP COLUMN {col_name}"))
 
 
+def _migration_006_m45_opportunity_lab_link(engine: Engine) -> None:
+    """Add laboratory_id FK to opportunities for Milestone 4.5 lab-opportunity linking."""
+    _add_missing_columns(
+        engine,
+        "opportunities",
+        [("laboratory_id", "INTEGER REFERENCES laboratories(id) ON DELETE SET NULL")],
+    )
+
+
+def _rollback_006_m45_opportunity_lab_link(engine: Engine) -> None:
+    """Reverse migration 006."""
+    inspector = inspect(engine)
+    if not inspector.has_table("opportunities"):
+        return
+    cols = inspector.get_columns("opportunities")
+    existing = {col["name"] for col in cols}
+    if "laboratory_id" not in existing:
+        return
+    if engine.dialect.name != "sqlite":
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE opportunities DROP COLUMN laboratory_id"))
+        return
+
+    # SQLite cannot DROP COLUMN when it appears in a FOREIGN KEY definition; rebuild table without it.
+    keep_cols = [c["name"] for c in cols if c["name"] != "laboratory_id"]
+    col_list = ", ".join(keep_cols)
+    with engine.begin() as conn:
+        conn.execute(text("PRAGMA foreign_keys=OFF"))
+        conn.execute(text("DROP INDEX IF EXISTS ix_opportunities_laboratory_id"))
+        col_defs: list[str] = []
+        for c in cols:
+            if c["name"] == "laboratory_id":
+                continue
+            nullable = "" if c["nullable"] else " NOT NULL"
+            pk = " PRIMARY KEY" if c.get("primary_key") else ""
+            default = f" DEFAULT {c['default']}" if c.get("default") is not None else ""
+            col_defs.append(f"{c['name']} {c['type']}{pk}{nullable}{default}")
+        conn.execute(text(f"CREATE TABLE opportunities__m45_bak ({', '.join(col_defs)})"))
+        conn.execute(text(f"INSERT INTO opportunities__m45_bak ({col_list}) SELECT {col_list} FROM opportunities"))
+        conn.execute(text("DROP TABLE opportunities"))
+        conn.execute(text("ALTER TABLE opportunities__m45_bak RENAME TO opportunities"))
+        conn.execute(text("PRAGMA foreign_keys=ON"))
+
+
 MIGRATIONS: list[MigrationStep] = [
     MigrationStep(
         version="001_m25_verification_and_evidence",
@@ -267,6 +311,12 @@ MIGRATIONS: list[MigrationStep] = [
         description="Add Milestone 4.3 multi-discipline, multi-source URL, and discovery timestamp columns",
         apply=_migration_005_m43_multidisciplinary_opportunities,
         rollback=_rollback_005_m43_multidisciplinary_opportunities,
+    ),
+    MigrationStep(
+        version="006_m45_opportunity_lab_link",
+        description="Add Milestone 4.5 laboratory_id foreign key on opportunities",
+        apply=_migration_006_m45_opportunity_lab_link,
+        rollback=_rollback_006_m45_opportunity_lab_link,
     ),
 ]
 

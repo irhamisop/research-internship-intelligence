@@ -32,12 +32,57 @@ _DURATION_RE = re.compile(
     re.IGNORECASE,
 )
 _SUPERVISOR_RE = re.compile(
-    r"(?:supervised by|advised by|mentored by|under|lab of|PI[:\s]+)\s*"
-    r"(?:Prof\.?|Professor|Dr\.?)\s+([A-Z][A-Za-z\-]+(?:\s+[A-Z][A-Za-z\-]+){0,2})"
+    r"(?i:supervised by|advised by|mentored by|lab of|PI[:\s]+|director[:\s]+|head[:\s]+|faculty[:\s]+|led by|under)\s*"
+    r"(?i:Prof\.?|Professor|Dr\.?)\s+([A-Z][a-z\-]{1,20}(?:\s+[A-Z]\.?)?(?:\s+[A-Z][a-z\-]{1,24}){1,2})"
 )
 _LAB_RE = re.compile(
-    r"\b([A-Z][A-Za-z0-9&\-\s]{2,48}(?:Lab|Laboratory|Research Group|Institute|Centre|Center))\b"
+    r"\b([A-Z][A-Za-z0-9&\- ]{2,48}(?:Lab|Laboratory|Research Group|Institute|Centre|Center))\b"
 )
+_LAB_NOISE_WORDS = {
+    "directions",
+    "maps",
+    "printing",
+    "computing services",
+    "virtual",
+    "privacy",
+    "cookie",
+    "copyright",
+    "login",
+    "an internship",
+    "us visit",
+    "search",
+    "menu",
+}
+_PERSON_NOISE_WORDS = {
+    "university",
+    "univerity",
+    "institute",
+    "department",
+    "laboratory",
+    "research",
+    "program",
+    "programme",
+    "summer",
+    "student",
+    "fellowship",
+    "internship",
+    "center",
+    "centre",
+    "graduate",
+    "school",
+    "college",
+    "faculty",
+    "professor",
+    "prof",
+    "executive",
+    "director",
+    "website",
+    "email",
+    "e-mail",
+    "the",
+    "and",
+    "for",
+}
 _GPA_RE = re.compile(
     r"\b(?:GPA|CGPA)\s*(?:of|>=|>|:)?\s*(\d\.\d{1,2}(?:\s*/\s*\d\.\d)?)\b",
     re.IGNORECASE,
@@ -68,8 +113,22 @@ def extract_structured_evidence_fields(text: str) -> StructuredEvidenceFields:
         return StructuredEvidenceFields()
 
     dur_match = _DURATION_RE.search(text)
-    sup_match = _SUPERVISOR_RE.search(text)
-    lab_match = _LAB_RE.search(text)
+    sup_match = None
+    for m in _SUPERVISOR_RE.finditer(text):
+        cand = m.group(1).strip()
+        if not any(w in cand.lower().split() for w in _PERSON_NOISE_WORDS):
+            sup_match = cand
+            break
+
+    lab_match = None
+    for m in _LAB_RE.finditer(text):
+        cand = " ".join(m.group(1).split())
+        low_cand = cand.lower()
+        if len(cand) < 6 or any(noise in low_cand for noise in _LAB_NOISE_WORDS):
+            continue
+        lab_match = cand
+        break
+
     topic_match = _TOPIC_RE.search(text)
     gpa_match = _GPA_RE.search(text)
 
@@ -100,8 +159,8 @@ def extract_structured_evidence_fields(text: str) -> StructuredEvidenceFields:
 
     return StructuredEvidenceFields(
         duration_text=dur_match.group(1).strip() if dur_match else None,
-        supervisor_name=sup_match.group(1).strip() if sup_match else None,
-        laboratory_name=lab_match.group(1).strip() if lab_match else None,
+        supervisor_name=sup_match,
+        laboratory_name=lab_match,
         research_topic=topic_match.group(1).strip(" .,;") if topic_match else None,
         selection_process=", ".join(selection_parts) if selection_parts else None,
         academic_requirements=", ".join(req_parts) if req_parts else None,

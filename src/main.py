@@ -12,6 +12,7 @@ from src.config import ProjectConfig, load_config
 from src.database.connection import DatabaseManager, get_database_manager
 from src.database.models import FundingCategory, WorkArrangement
 from src.database.repository import Repository
+from src.discovery.enrichment import OpportunityEnrichmentService
 from src.discovery.search_engine import DiscoveryEngine
 from src.profiles.service import OnboardingRequest, UserProfileService
 from src.reporting.discovery_report import render_discovery_markdown
@@ -170,6 +171,35 @@ def discover(
             str(p_stats.opportunities_added),
             (p_stats.status_reason or "")[:90],
         )
+    Console(width=140).print(t)
+
+
+@app.command("enrich")
+def enrich_opportunities(
+    limit: int = typer.Option(50, "--limit", min=1, max=200, help="Max opportunities to enrich."),
+    max_subpages: int = typer.Option(2, "--max-subpages", min=0, max=5, help="Same-origin subpages per opportunity."),
+) -> None:
+    """Enrich stored opportunities, laboratories, and supervisors from official URLs."""
+    cfg, manager, _url_str = _load_runtime()
+    service = OpportunityEnrichmentService(cfg, manager)
+    stats = service.enrich_all(limit=limit, max_subpages=max_subpages)
+    t = Table(title="Enrichment Run Summary")
+    t.add_column("Scanned", justify="right")
+    t.add_column("Enriched", justify="right", style="green")
+    t.add_column("Subpages", justify="right")
+    t.add_column("Labs Linked", justify="right")
+    t.add_column("Profs Added/Linked", justify="right")
+    t.add_column("Evidence Added", justify="right")
+    t.add_column("Expired", justify="right")
+    t.add_row(
+        str(stats.opportunities_scanned),
+        str(stats.opportunities_enriched),
+        str(stats.subpages_fetched),
+        str(stats.laboratories_linked),
+        str(stats.professors_added_or_linked),
+        str(stats.evidence_added),
+        str(stats.expired_flagged),
+    )
     Console(width=140).print(t)
 
 

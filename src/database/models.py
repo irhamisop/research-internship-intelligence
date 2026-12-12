@@ -301,6 +301,7 @@ class Laboratory(Base):
 
     institution: Mapped[Institution] = relationship(back_populates="laboratories")
     professors: Mapped[list["Professor"]] = relationship(back_populates="laboratory")
+    opportunities: Mapped[list["Opportunity"]] = relationship(back_populates="laboratory")
 
 
 class Professor(Base):
@@ -329,6 +330,7 @@ class Professor(Base):
 
     institution: Mapped[Institution | None] = relationship(back_populates="professors")
     laboratory: Mapped[Laboratory | None] = relationship(back_populates="professors")
+    opportunities: Mapped[list["Opportunity"]] = relationship(back_populates="professor")
 
 
 class Opportunity(Base):
@@ -339,6 +341,9 @@ class Opportunity(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     institution_id: Mapped[int | None] = mapped_column(
         ForeignKey("institutions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    laboratory_id: Mapped[int | None] = mapped_column(
+        ForeignKey("laboratories.id", ondelete="SET NULL"), nullable=True, index=True
     )
     professor_id: Mapped[int | None] = mapped_column(
         ForeignKey("professors.id", ondelete="SET NULL"), nullable=True, index=True
@@ -416,6 +421,8 @@ class Opportunity(Base):
     )
 
     institution: Mapped[Institution | None] = relationship(back_populates="opportunities")
+    laboratory: Mapped[Laboratory | None] = relationship(back_populates="opportunities")
+    professor: Mapped[Professor | None] = relationship(back_populates="opportunities")
 
 
 class UserProfile(Base):
