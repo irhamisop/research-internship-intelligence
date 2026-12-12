@@ -1123,6 +1123,14 @@ def create_app(
         if not prog_name:
             raise HTTPException(status_code=400, detail="Provide opportunity_id or programme_name")
 
+        manual_url = (payload.opportunity_url or "").strip() or None
+        if manual_url is not None:
+            from urllib.parse import urlparse
+
+            parsed_u = urlparse(manual_url)
+            if parsed_u.scheme.lower() not in ("http", "https") or not parsed_u.netloc:
+                raise HTTPException(status_code=400, detail="opportunity_url must be a valid http(s) URL")
+
         funding_summary = None
         if opp is not None:
             funding_summary = f"Category {opp.funding_category.value}"
@@ -1136,7 +1144,7 @@ def create_app(
                 professor_id=payload.professor_id or (opp.professor_id if opp else None),
                 institution_name=inst_name,
                 programme_name=prog_name,
-                opportunity_url=(opp.official_url if opp else None) or payload.opportunity_url,
+                opportunity_url=(opp.official_url if opp else None) or manual_url,
                 deadline=opp.application_deadline if opp else None,
                 funding_summary=funding_summary,
                 required_documents=(opp.required_documents or []) if opp else [],

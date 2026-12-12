@@ -95,9 +95,10 @@ class SecurityHeadersAndRateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(
         self, request: Request, call_next: RequestResponseEndpoint
     ) -> Response:
-        if self.rate_limiter is not None:
+        path = request.url.path
+        if self.rate_limiter is not None and not path.startswith("/static/") and path != "/favicon.ico":
             client_ip = request.client.host if request.client else "unknown"
-            allowed, retry_after = self.rate_limiter.check(client_ip, request.url.path)
+            allowed, retry_after = self.rate_limiter.check(client_ip, path)
             if not allowed:
                 return JSONResponse(
                     status_code=429,

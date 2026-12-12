@@ -226,7 +226,14 @@ def test_complete_student_journey_register_profile_match_explain_apply(tmp_path:
         assert apps_list.status_code == 200
         assert len(apps_list.json()) == 1
 
-        # 9. Verify ownership protection on applications
+        # 9. Verify ownership protection and safe URL validation on applications
+        bad_url_app = client.post(
+            f"/users/{user_id}/applications",
+            headers=headers,
+            json={"programme_name": "Bad Link", "opportunity_url": "javascript:alert(1)"},
+        )
+        assert bad_url_app.status_code == 400
+
         other = client.post(
             "/auth/register",
             json={
@@ -238,3 +245,45 @@ def test_complete_student_journey_register_profile_match_explain_apply(tmp_path:
         )
         other_headers = {"Authorization": f"Bearer {other.json()['access_token']}"}
         assert client.get(f"/users/{user_id}/applications", headers=other_headers).status_code == 403
+
+
+def test_multidiscipline_matching_and_ordinal_deadline_parsing(tmp_path: Path) -> None:
+    from datetime import date
+    from src.matching.eligibility import parse_deadline_date
+
+    assert parse_deadline_date("28th November 2027") == date(2027, 11, 28)
+    assert parse_deadline_date("March 1st, 2027") == date(2027, 3, 1)
+
+    app, active_id, _expired_id = _setup_app(tmp_path)
+    with TestClient(app) as client:
+        reg = client.post(
+            "/auth/register",
+            json={
+                "email": "cs.student@university.edu",
+                "password": "StrongPassword123!",
+                "full_name": "CS Student",
+                "educational_level": "undergraduate",
+            },
+        )
+        token = reg.json()["access_token"]
+        uid = reg.json()["user"]["id"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # User's discipline is Computer Science (secondary discipline on ETH Robotics opportunity)
+        client.patch(
+            f"/users/{uid}/profile",
+            headers=headers,
+            json={
+                "disciplines_of_interest": ["Computer Science"],
+                "funding_requirement": "fully_funded",
+            },
+        )
+        res = client.post(
+            f"/users/{uid}/matches/run",
+            headers=headers,
+            json={"include_expired": False},
+        )
+        assert res.status_code == 200
+        m = next(x for x in res.json()["matches"] if x["opportunity_id"] == active_id)
+        assert m["scores"]["academic_compatibility"] >= 70.0
+        assert "Direct discipline match" in m["explanations"]["academic_compatibility"]

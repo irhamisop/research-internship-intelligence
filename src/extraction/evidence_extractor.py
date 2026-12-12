@@ -49,10 +49,12 @@ _LAB_NOISE_WORDS = {
     "copyright",
     "login",
     "an internship",
+    "why intern",
     "us visit",
     "search",
     "menu",
 }
+_LAB_BAD_STARTS = ("why ", "an ", "a ", "the ", "how ", "join ", "full ", "visit ", "us ")
 _PERSON_NOISE_WORDS = {
     "university",
     "univerity",
@@ -124,8 +126,15 @@ def extract_structured_evidence_fields(text: str) -> StructuredEvidenceFields:
     for m in _LAB_RE.finditer(text):
         cand = " ".join(m.group(1).split())
         low_cand = cand.lower()
-        if len(cand) < 6 or any(noise in low_cand for noise in _LAB_NOISE_WORDS):
+        if (
+            len(cand) < 6
+            or any(noise in low_cand for noise in _LAB_NOISE_WORDS)
+            or low_cand.startswith(_LAB_BAD_STARTS)
+        ):
             continue
+        words = cand.split()
+        if len(words) >= 3 and words[0].lower() == words[-1].lower():
+            cand = " ".join(words[:-1])
         lab_match = cand
         break
 

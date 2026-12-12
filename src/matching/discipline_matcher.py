@@ -49,7 +49,24 @@ def match_discipline_and_research(
     config: ProjectConfig | None = None,
 ) -> DisciplineAlignmentResult:
     """Evaluate academic compatibility, research topic alignment, and research experience."""
-    opp_disc_name = (opportunity.discipline or "Interdisciplinary Research").strip()
+    opp_disc_names = list(
+        dict.fromkeys(
+            [
+                d.strip()
+                for d in ([opportunity.discipline] + list(opportunity.disciplines or []))
+                if d and str(d).strip()
+            ]
+        )
+    ) or ["Interdisciplinary Research"]
+    opp_disc_name = opp_disc_names[0]
+    opp_disc_keys = {
+        (
+            config.resolve_discipline(name).key
+            if config is not None
+            else "_".join(name.lower().split())
+        )
+        for name in opp_disc_names
+    }
     opp_disc_key = (
         config.resolve_discipline(opp_disc_name).key
         if config is not None
@@ -66,18 +83,24 @@ def match_discipline_and_research(
         else:
             user_disc_keys.add("_".join(d.lower().split()))
 
-    # 1. Academic compatibility
+    # 1. Academic compatibility (multi-discipline aware)
     acad_score = 35.0
     acad_reasons: list[str] = []
-    if opp_disc_key in user_disc_keys:
+    direct_overlap = opp_disc_keys & user_disc_keys
+    if direct_overlap:
         acad_score = 90.0
-        acad_reasons.append(f"Direct discipline match ({opp_disc_name}).")
-    elif opp_disc_key == "interdisciplinary":
+        matched_names = [
+            n
+            for n in opp_disc_names
+            if (config.resolve_discipline(n).key if config else "_".join(n.lower().split())) in direct_overlap
+        ]
+        acad_reasons.append(f"Direct discipline match ({', '.join(matched_names)}).")
+    elif "interdisciplinary" in opp_disc_keys:
         acad_score = 78.0
         acad_reasons.append("Interdisciplinary programme open across user's academic background.")
-    elif any(opp_disc_key in _DISCIPLINE_NEIGHBORS.get(uk, set()) for uk in user_disc_keys):
+    elif any(ok in _DISCIPLINE_NEIGHBORS.get(uk, set()) for uk in user_disc_keys for ok in opp_disc_keys):
         acad_score = 72.0
-        acad_reasons.append(f"Closely related academic discipline ({opp_disc_name}).")
+        acad_reasons.append(f"Closely related academic discipline ({', '.join(opp_disc_names[:3])}).")
     elif not user_disc_keys:
         acad_score = 50.0
         acad_reasons.append("User disciplines not specified.")
@@ -91,6 +114,7 @@ def match_discipline_and_research(
             opportunity.title or "",
             opportunity.research_topic or "",
             opportunity.description or "",
+            " ".join(opp_disc_names),
             " ".join(opportunity.research_areas or []),
         ]
     )
@@ -104,13 +128,14 @@ def match_discipline_and_research(
     # 2. Research interest & topic alignment
     user_topic_tokens = _tokenize(" ".join([*(user.research_topics or []), *(user.disciplines_of_interest or [])]))
     if config is not None:
-        opp_disc_cfg = config.get_discipline(opp_disc_name)
-        if opp_disc_cfg:
-            opp_tokens |= _tokenize(" ".join(opp_disc_cfg.keywords))
+        for d_name in opp_disc_names:
+            opp_disc_cfg = config.get_discipline(d_name)
+            if opp_disc_cfg:
+                opp_tokens |= _tokenize(" ".join(opp_disc_cfg.keywords))
 
     matched_tokens = sorted(user_topic_tokens & opp_tokens)
     if not user_topic_tokens or not opp_tokens:
-        res_score = 60.0 if opp_disc_key in user_disc_keys or opp_disc_key == "interdisciplinary" else 45.0
+        res_score = 60.0 if direct_overlap or "interdisciplinary" in opp_disc_keys else 45.0
         res_conf = 0.4
         res_expl = (
             f"Research alignment: {int(res_score)}/100 (partial information). "
@@ -118,7 +143,7 @@ def match_discipline_and_research(
         )
     else:
         jaccard_like = len(matched_tokens) / max(1, min(len(user_topic_tokens), 5))
-        base_align = 40.0 if opp_disc_key not in user_disc_keys else 55.0
+        base_align = 55.0 if direct_overlap else (48.0 if "interdisciplinary" in opp_disc_keys else 40.0)
         res_score = round(min(100.0, base_align + 45.0 * min(1.0, jaccard_like)), 1)
         res_conf = 0.85
         if matched_tokens:

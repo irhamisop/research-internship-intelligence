@@ -19,11 +19,11 @@ _GPA_RE = re.compile(r"\b(?:GPA|CGPA)\s*(?:of|>=|>|:)?\s*(\d+(?:\.\d+)?)(?:\s*/\
 _DATE_ISO_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 _MONTH_DAY_YEAR_RE = re.compile(
     r"\b(January|February|March|April|May|June|July|August|September|October|November|December|"
-    r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\s+(\d{1,2}),?\s+(\d{4})\b",
+    r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b",
     re.IGNORECASE,
 )
 _DAY_MONTH_YEAR_RE = re.compile(
-    r"\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December|"
+    r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(January|February|March|April|May|June|July|August|September|October|November|December|"
     r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\s+(\d{4})\b",
     re.IGNORECASE,
 )

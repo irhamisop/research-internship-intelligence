@@ -31,17 +31,27 @@
   <main class="container">
     <div id="global-banner" class="status-banner" role="status"></div>
 
+    <section id="hero-strip" class="card hero-strip">
+      <div>
+        <strong>How RII Works:</strong>
+        <span class="muted">1. Verified opportunities &amp; labs stored in DB &rarr; 2. Build your academic &amp; skill profile &rarr; 3. Get explainable eligibility, match scores, and skill gaps &rarr; 4. Track applications.</span>
+      </div>
+      <div id="hero-guest-cta">
+        <button id="btn-hero-register" class="btn btn-primary btn-sm">Create Student Account</button>
+      </div>
+    </section>
+
     <!-- Browse Opportunities -->
     <section id="tab-opportunities" class="panel active">
       <div class="card">
         <div class="toolbar">
-          <div class="form-row" style="margin-bottom:0">
+          <div class="form-row mb-0">
             <label for="filter-discipline">Discipline</label>
             <select id="filter-discipline">
               <option value="">All disciplines</option>
             </select>
           </div>
-          <div class="form-row" style="margin-bottom:0">
+          <div class="form-row mb-0">
             <label for="filter-region">Region</label>
             <select id="filter-region">
               <option value="">All regions</option>
@@ -51,7 +61,7 @@
               <option value="Middle East">Middle East</option>
             </select>
           </div>
-          <div class="form-row" style="margin-bottom:0">
+          <div class="form-row mb-0">
             <label for="filter-funding">Funding Category</label>
             <select id="filter-funding">
               <option value="">Any funding</option>
@@ -62,14 +72,14 @@
               <option value="G">G — Unknown / Unspecified</option>
             </select>
           </div>
-          <div class="form-row" style="margin-bottom:0">
+          <div class="form-row mb-0">
             <label for="filter-intl">Eligibility</label>
             <select id="filter-intl">
               <option value="false">All programmes</option>
               <option value="true">Open to international only</option>
             </select>
           </div>
-          <div class="form-row" style="margin-bottom:0">
+          <div class="form-row mb-0">
             <label for="filter-expired">Deadline status</label>
             <select id="filter-expired">
               <option value="true">Include all</option>
@@ -77,7 +87,7 @@
             </select>
           </div>
           <div>
-            <button id="btn-apply-opp-filters" class="btn btn-primary" style="width:100%">Filter Database</button>
+            <button id="btn-apply-opp-filters" class="btn btn-primary w-full">Filter Database</button>
           </div>
         </div>
       </div>
@@ -89,11 +99,11 @@
       <div class="card">
         <div class="opp-header">
           <div>
-            <h2 style="margin:0 0 0.25rem">Personalised Skill &amp; Eligibility Matching</h2>
-            <p class="muted" style="margin:0">Compares your stored profile against verified opportunities in the RII database (no live web search).</p>
+            <h2 class="section-sub">Personalised Skill &amp; Eligibility Matching</h2>
+            <p class="muted m-0">Compares your stored profile against verified opportunities in the RII database (no live web search).</p>
           </div>
-          <div class="actions-row" style="margin-top:0">
-            <select id="match-include-expired" style="width:auto">
+          <div class="actions-row mt-0">
+            <select id="match-include-expired" class="w-auto">
               <option value="false">Active opportunities only</option>
               <option value="true">Include expired</option>
             </select>
@@ -110,11 +120,11 @@
     <section id="tab-supervisors" class="panel">
       <div class="grid-2">
         <div>
-          <h2 style="margin-top:0">Research Laboratories</h2>
+          <h2 class="mt-0">Research Laboratories</h2>
           <div id="labs-list"></div>
         </div>
         <div>
-          <h2 style="margin-top:0">Supervisors &amp; Faculty</h2>
+          <h2 class="mt-0">Supervisors &amp; Faculty</h2>
           <div id="professors-list"></div>
         </div>
       </div>
@@ -124,8 +134,8 @@
     <section id="tab-profile" class="panel">
       <div class="grid-2">
         <div class="card">
-          <h2 style="margin-top:0">Student Academic &amp; Skill Profile</h2>
-          <div id="profile-readiness-box" class="muted" style="margin-bottom:0.8rem"></div>
+          <h2 class="mt-0">Student Academic &amp; Skill Profile</h2>
+          <div id="profile-readiness-box" class="muted mb-2"></div>
           <form id="profile-form">
             <div class="grid-2">
               <div class="form-row">
@@ -183,39 +193,50 @@
                 <input id="prof-regions" placeholder="Europe, North America" />
               </div>
               <div class="form-row">
-                <label for="prof-career-target">Funding / Career Target</label>
-                <select id="prof-career-target">
-                  <option value="both">Funded or Paid Research</option>
-                  <option value="funded_only">Funded / Stipend Required</option>
-                  <option value="academic_research">Academic Research Focus</option>
+                <label for="prof-funding-req">Funding Preference</label>
+                <select id="prof-funding-req">
+                  <option value="any">Any (show all funding levels)</option>
+                  <option value="funded">Funded / Paid Stipend Preferred</option>
+                  <option value="fully_funded">Fully Funded Required</option>
+                  <option value="unpaid_ok">Unpaid / Volunteer Also Acceptable</option>
                 </select>
               </div>
             </div>
+            <div class="form-row">
+              <label for="prof-work-modes">Preferred Work Modes</label>
+              <select id="prof-work-modes">
+                <option value="">Any work mode</option>
+                <option value="on_site">On-site</option>
+                <option value="hybrid">Hybrid</option>
+                <option value="fully_remote">Fully Remote</option>
+              </select>
+            </div>
             <div class="actions-row">
-              <button type="submit" class="btn btn-primary">Save Profile</button>
+              <button id="btn-save-profile" type="submit" class="btn btn-primary">Save Profile</button>
+              <button id="btn-go-matches" type="button" class="btn btn-secondary">Go to My Matches &rarr;</button>
             </div>
           </form>
         </div>
 
         <div>
           <div class="card">
-            <h2 style="margin-top:0">Upload CV / Resume</h2>
+            <h2 class="mt-0">Upload CV / Resume</h2>
             <p class="muted">Upload a `.txt`, `.pdf`, or `.docx` CV to extract skills and academic details into your profile.</p>
             <div class="form-row">
               <label for="cv-file-input">Choose CV file</label>
               <input id="cv-file-input" type="file" accept=".txt,.md,.pdf,.docx" />
             </div>
             <button id="btn-upload-cv" class="btn btn-secondary">Upload &amp; Extract CV</button>
-            <div id="cv-upload-result" class="muted" style="margin-top:0.75rem"></div>
+            <div id="cv-upload-result" class="muted mt-2"></div>
           </div>
 
           <div class="card">
-            <h2 style="margin-top:0">Privacy &amp; Matching Controls</h2>
+            <h2 class="mt-0">Privacy &amp; Matching Controls</h2>
             <p class="muted">Manage whether your profile participates in matching or stores raw CV text.</p>
             <div class="actions-row">
               <button id="btn-export-data" class="btn btn-secondary btn-sm">Export My Data (JSON)</button>
             </div>
-            <pre id="export-preview" class="muted hidden" style="white-space:pre-wrap;font-size:0.78rem;margin-top:0.6rem"></pre>
+            <pre id="export-preview" class="muted hidden pre-export"></pre>
           </div>
         </div>
       </div>
@@ -226,8 +247,8 @@
       <div class="card">
         <div class="opp-header">
           <div>
-            <h2 style="margin:0 0 0.25rem">Tracked Applications</h2>
-            <p class="muted" style="margin:0">Save opportunities from Browse or My Matches and update your application status.</p>
+            <h2 class="section-sub">Tracked Applications</h2>
+            <p class="muted m-0">Save opportunities from Browse or My Matches and update your application status.</p>
           </div>
           <button id="btn-refresh-apps" class="btn btn-secondary btn-sm">Refresh</button>
         </div>
@@ -238,12 +259,12 @@
 
   <!-- Auth Modal -->
   <div id="auth-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
-    <div class="modal" style="max-width:460px">
-      <div class="opp-header" style="margin-bottom:0.75rem">
-        <h2 id="auth-modal-title" style="margin:0">Student Account</h2>
+    <div class="modal modal-sm">
+      <div class="opp-header mb-2">
+        <h2 id="auth-modal-title" class="m-0">Student Account</h2>
         <button id="btn-close-auth" class="btn btn-secondary btn-sm">Close</button>
       </div>
-      <div class="actions-row" style="margin-bottom:1rem">
+      <div class="actions-row mb-3">
         <button id="btn-mode-login" class="btn btn-primary btn-sm">Sign In</button>
         <button id="btn-mode-register" class="btn btn-secondary btn-sm">Create Account</button>
       </div>
@@ -270,8 +291,8 @@
           <label for="auth-password">Password</label>
           <input id="auth-password" type="password" required minlength="8" placeholder="At least 8 characters" />
         </div>
-        <div id="auth-error" class="muted" style="color:var(--danger);margin-bottom:0.6rem"></div>
-        <button id="btn-auth-submit" type="submit" class="btn btn-primary" style="width:100%">Sign In</button>
+        <div id="auth-error" class="muted text-danger mb-1"></div>
+        <button id="btn-auth-submit" type="submit" class="btn btn-primary w-full">Sign In</button>
       </form>
     </div>
   </div>
@@ -279,8 +300,8 @@
   <!-- Opportunity Detail Modal -->
   <div id="detail-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="detail-title">
     <div class="modal">
-      <div class="opp-header" style="margin-bottom:0.75rem">
-        <h2 id="detail-title" style="margin:0">Opportunity Details</h2>
+      <div class="opp-header mb-2">
+        <h2 id="detail-title" class="m-0">Opportunity Details</h2>
         <button id="btn-close-detail" class="btn btn-secondary btn-sm">Close</button>
       </div>
       <div id="detail-body"></div>

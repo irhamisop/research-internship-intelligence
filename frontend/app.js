@@ -7,6 +7,12 @@ const state = {
   disciplines: [],
 };
 
+function safeHttpUrl(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : "";
+}
+
 function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -34,7 +40,7 @@ function showBanner(msg, type = "info") {
   if (type !== "error") {
     setTimeout(() => {
       if (b.textContent === msg) b.className = "status-banner";
-    }, 5000);
+    }, 5500);
   }
 }
 
@@ -47,13 +53,8 @@ async function api(path, options = {}) {
     headers["Authorization"] = `Bearer ${state.token}`;
   }
   const resp = await fetch(path, { ...options, headers });
-  let data = null;
   const ct = resp.headers.get("content-type") || "";
-  if (ct.includes("application/json")) {
-    data = await resp.json();
-  } else {
-    data = await resp.text();
-  }
+  const data = ct.includes("application/json") ? await resp.json() : await resp.text();
   if (!resp.ok) {
     const detail = (data && data.detail) || (typeof data === "string" ? data : `HTTP ${resp.status}`);
     throw new Error(detail);
@@ -76,9 +77,33 @@ function eligibilityBadge(status, isExpired) {
   return el("span", { className: `badge ${cls}`, textContent: label });
 }
 
+function classificationLabel(cls) {
+  const map = {
+    excellent_match: "Excellent Match",
+    strong_match: "Strong Match",
+    possible_match: "Possible Match",
+    stretch_opportunity: "Stretch Opportunity",
+    low_compatibility: "Low Compatibility",
+  };
+  return map[cls] || cls || "Evaluated";
+}
+
 function fundingBadge(cat, stipend, currency) {
   const label = stipend ? `Funding ${cat} (${stipend} ${currency || ""}/mo)` : `Funding ${cat}`;
   return el("span", { className: "badge badge-neutral", textContent: label });
+}
+
+function renderGuestPrompt(container, msg) {
+  container.innerHTML = "";
+  container.appendChild(
+    el("div", { className: "card" }, [
+      el("p", { className: "prompt-p", textContent: msg }),
+      el("div", { className: "actions-row mt-0" }, [
+        el("button", { className: "btn btn-primary btn-sm", textContent: "Sign In", onClick: () => openAuthModal("login") }),
+        el("button", { className: "btn btn-secondary btn-sm", textContent: "Create Student Account", onClick: () => openAuthModal("register") }),
+      ]),
+    ])
+  );
 }
 
 function switchTab(tabName) {
@@ -89,22 +114,34 @@ function switchTab(tabName) {
     panel.classList.toggle("active", panel.id === `tab-${tabName}`);
   });
   if (tabName === "supervisors") loadLabsAndProfessors();
-  if (tabName === "profile" && state.user) loadProfile();
-  if (tabName === "applications" && state.user) loadApplications();
+  if (tabName === "matches" && !state.user) {
+    renderGuestPrompt(document.getElementById("matches-list"), "Sign in or create a student account to run skill-based matching against RII's stored database.");
+  }
+  if (tabName === "profile") {
+    if (state.user) loadProfile();
+    else document.getElementById("profile-readiness-box").textContent = "Sign in or register above to save your student profile and upload a CV.";
+  }
+  if (tabName === "applications") {
+    if (state.user) loadApplications();
+    else renderGuestPrompt(document.getElementById("applications-list"), "Sign in to save opportunities and track application statuses.");
+  }
 }
 
 function setAuthUI() {
   const userPill = document.getElementById("auth-user-pill");
   const btnOpen = document.getElementById("btn-open-auth");
   const btnOut = document.getElementById("btn-logout");
+  const heroCta = document.getElementById("hero-guest-cta");
   if (state.user) {
     userPill.textContent = `${state.user.full_name || state.user.email} (${state.user.role})`;
     btnOpen.classList.add("hidden");
     btnOut.classList.remove("hidden");
+    heroCta.classList.add("hidden");
   } else {
     userPill.textContent = "Guest mode";
     btnOpen.classList.remove("hidden");
     btnOut.classList.add("hidden");
+    heroCta.classList.remove("hidden");
   }
 }
 
@@ -160,6 +197,8 @@ async function loadOpportunities() {
       }
       if (o.open_to_international === true) {
         chips.appendChild(el("span", { className: "chip", textContent: "International Eligible" }));
+      } else if (o.open_to_international === false) {
+        chips.appendChild(el("span", { className: "chip", textContent: "Domestic / Citizenship Restricted" }));
       }
       if (o.application_deadline) {
         chips.appendChild(el("span", { className: "chip", textContent: `Deadline: ${o.application_deadline}` }));
@@ -171,6 +210,7 @@ async function loadOpportunities() {
         chips.appendChild(el("span", { className: "chip", textContent: `Supervisor: ${o.supervisor_name}` }));
       }
 
+      const safeUrl = safeHttpUrl(o.official_url);
       const actions = el("div", { className: "actions-row" }, [
         el("button", {
           className: "btn btn-secondary btn-sm",
@@ -182,10 +222,10 @@ async function loadOpportunities() {
           textContent: "Save / Track Application",
           onClick: () => trackApplication(o.id, "researching"),
         }),
-        o.official_url
+        safeUrl
           ? el("a", {
               className: "btn btn-secondary btn-sm",
-              href: o.official_url,
+              href: safeUrl,
               target: "_blank",
               rel: "noopener noreferrer",
               textContent: "Official Site ↗",
@@ -202,15 +242,15 @@ async function loadOpportunities() {
               textContent: [o.institution_name, o.country, o.region].filter(Boolean).join(" • ") || "Research Programme",
             }),
           ]),
-          el("div", { style: "display:flex;gap:0.4rem;flex-wrap:wrap" }, [
+          el("div", { className: "badge-row" }, [
             o.is_expired ? el("span", { className: "badge badge-expired", textContent: "Expired" }) : null,
             fundingBadge(o.funding_category, o.monthly_stipend, o.currency),
           ]),
         ]),
         chips,
         o.required_skills && o.required_skills.length
-          ? el("div", { className: "muted", textContent: `Skills: ${o.required_skills.join(", ")}` })
-          : null,
+          ? el("div", { className: "muted", textContent: `Documented skills: ${o.required_skills.join(", ")}` })
+          : el("div", { className: "muted", textContent: "Required technical skills: not explicitly listed on official page." }),
         actions,
       ]);
       container.appendChild(card);
@@ -248,44 +288,55 @@ async function openOpportunityDetail(opportunityId) {
     if (d.is_expired) badges.appendChild(el("span", { className: "badge badge-expired", textContent: "Expired / Closed" }));
     badges.appendChild(fundingBadge(d.funding_breakdown?.category || "G", d.funding_breakdown?.monthly_stipend, d.funding_breakdown?.currency));
     if (d.open_to_international === true) badges.appendChild(el("span", { className: "badge badge-eligible", textContent: "Open to International" }));
-    if (d.open_to_international === false) badges.appendChild(el("span", { className: "badge badge-ineligible", textContent: "Domestic / Citizenship Restricted" }));
+    else if (d.open_to_international === false) badges.appendChild(el("span", { className: "badge badge-ineligible", textContent: "Domestic / Citizenship Restricted" }));
+    else badges.appendChild(el("span", { className: "badge badge-insufficient", textContent: "International Eligibility Unverified" }));
     if (d.undergraduate_eligible) badges.appendChild(el("span", { className: "chip", textContent: "Undergraduate Eligible" }));
     if (d.graduate_eligible) badges.appendChild(el("span", { className: "chip", textContent: "Graduate Eligible" }));
     body.appendChild(badges);
 
-    const detailsList = el("ul", { style: "padding-left:1.2rem" });
-    if (d.application_deadline) detailsList.appendChild(el("li", { textContent: `Deadline: ${d.application_deadline}` }));
+    const detailsList = el("ul", { className: "detail-list" });
+    detailsList.appendChild(el("li", { textContent: `Deadline: ${d.application_deadline || "Not specified on official source"}` }));
     if (d.academic_requirements) detailsList.appendChild(el("li", { textContent: `Academic requirements: ${d.academic_requirements}` }));
     if (d.required_skills?.length) detailsList.appendChild(el("li", { textContent: `Required skills: ${d.required_skills.join(", ")}` }));
     if (d.required_documents?.length) detailsList.appendChild(el("li", { textContent: `Required documents: ${d.required_documents.join(", ")}` }));
     if (d.laboratory) detailsList.appendChild(el("li", { textContent: `Linked Lab: ${d.laboratory.name}` }));
-    if (d.professor) detailsList.appendChild(el("li", { textContent: `Linked Supervisor: ${d.professor.full_name} (${d.professor.accepting_status})` }));
+    if (d.professor) detailsList.appendChild(el("li", { textContent: `Linked Supervisor: ${d.professor.full_name} (status: ${d.professor.accepting_status})` }));
     if (d.application_instructions) detailsList.appendChild(el("li", { textContent: d.application_instructions }));
     body.appendChild(detailsList);
 
+    if (d.conflicting_evidence?.length) {
+      body.appendChild(el("div", {
+        className: "rec-box rec-box-warn",
+        textContent: `Note: ${d.conflicting_evidence.length} field(s) have multiple source excerpts (${d.conflicting_evidence.map((c) => c.field_name).join(", ")}). Stronger official evidence is preserved.`,
+      }));
+    }
+
     if (d.source_urls?.length) {
-      body.appendChild(el("h4", { style: "margin:0.8rem 0 0.3rem", textContent: "Source URLs" }));
-      const ul = el("ul", { style: "padding-left:1.2rem" });
+      body.appendChild(el("h4", { className: "section-h4", textContent: "Verified Source URLs" }));
+      const ul = el("ul", { className: "detail-list" });
       for (const u of d.source_urls) {
-        ul.appendChild(el("li", {}, [el("a", { href: u, target: "_blank", rel: "noopener noreferrer", textContent: u })]));
+        const safeU = safeHttpUrl(u);
+        if (safeU) {
+          ul.appendChild(el("li", {}, [el("a", { href: safeU, target: "_blank", rel: "noopener noreferrer", textContent: safeU })]));
+        }
       }
       body.appendChild(ul);
     }
 
     if (d.evidence_provenance?.length) {
-      body.appendChild(el("h4", { style: "margin:0.8rem 0 0.3rem", textContent: `Evidence Provenance (${d.evidence_provenance.length} records)` }));
+      body.appendChild(el("h4", { className: "section-h4", textContent: `Evidence Provenance (${d.evidence_provenance.length} records)` }));
       for (const ev of d.evidence_provenance.slice(0, 6)) {
         body.appendChild(el("div", {
-          className: "chip",
-          style: "display:block;margin-bottom:0.35rem",
-          textContent: `[${ev.field_name}] ${ev.verification_status} (${ev.confidence_level}) — ${ev.supporting_text.slice(0, 140)}`,
+          className: "chip ev-block",
+          textContent: `[${ev.field_name}] ${ev.verification_status} (${ev.confidence_level}) — ${ev.supporting_text.slice(0, 150)}`,
         }));
       }
     }
 
+    const safeOfficial = safeHttpUrl(d.official_url);
     const actions = el("div", { className: "actions-row" }, [
-      d.official_url
-        ? el("a", { className: "btn btn-primary btn-sm", href: d.official_url, target: "_blank", rel: "noopener noreferrer", textContent: "Open Official Application Page ↗" })
+      safeOfficial
+        ? el("a", { className: "btn btn-primary btn-sm", href: safeOfficial, target: "_blank", rel: "noopener noreferrer", textContent: "Open Official Application Page ↗" })
         : null,
       el("button", { className: "btn btn-secondary btn-sm", textContent: "Mark as Applied", onClick: () => trackApplication(d.opportunity_id, "applied") }),
     ]);
@@ -312,7 +363,7 @@ async function runOpportunityMatches() {
     container.innerHTML = "";
     const results = res.matches || [];
     if (!results.length) {
-      container.appendChild(el("div", { className: "card muted", textContent: "No matching opportunities found. Try updating your Student Profile or including all opportunities." }));
+      container.appendChild(el("div", { className: "card muted", textContent: "No matching opportunities found. Try updating your Student Profile or adjusting filters." }));
       return;
     }
     for (const m of results) {
@@ -322,7 +373,7 @@ async function runOpportunityMatches() {
       const gaps = m.skill_gaps || {};
       const explanationsObj = m.explanations || {};
 
-      const expList = el("ul", { style: "margin:0.45rem 0;padding-left:1.2rem" });
+      const expList = el("ul", { className: "exp-list" });
       for (const k of ["overall", "eligibility", "technical_skills", "research_alignment", "funding_compatibility"]) {
         if (explanationsObj[k]) {
           expList.appendChild(el("li", { textContent: explanationsObj[k] }));
@@ -330,6 +381,9 @@ async function runOpportunityMatches() {
       }
 
       const missingSkills = gaps.missing_technical_skills || [];
+      const strengths = gaps.existing_strengths || [];
+      const recs = m.recommendations || [];
+
       const dimKeys = [
         ["academic_compatibility", "Academic"],
         ["research_alignment", "Research"],
@@ -343,32 +397,45 @@ async function runOpportunityMatches() {
         .map(([k, label]) => `${label}: ${Math.round(scores[k])}%`)
         .join(" | ");
 
+      const safeUrl = safeHttpUrl(opp.official_url);
       const card = el("div", { className: "card" }, [
         el("div", { className: "opp-header" }, [
           el("div", {}, [
-            el("h3", { className: "opp-title", textContent: opp.title || `Opportunity #${m.opportunity_id}` }),
+            el("h3", { className: "opp-title", textContent: `#${m.rank || ""} ${opp.title || `Opportunity #${m.opportunity_id}`}`.trim() }),
             el("div", {
               className: "muted",
-              textContent: [opp.institution_name, opp.country, opp.application_deadline ? `Deadline: ${opp.application_deadline}` : null]
-                .filter(Boolean)
-                .join(" • "),
+              textContent: [
+                opp.institution_name,
+                opp.country,
+                opp.application_deadline ? `Deadline: ${opp.application_deadline}` : "Deadline unverified",
+              ].filter(Boolean).join(" • "),
             }),
           ]),
           el("div", { className: "score-box" }, [
             el("div", { className: "score-num", textContent: `${Math.round(scores.overall_score || 0)}%` }),
-            eligibilityBadge(elig.status, elig.is_expired),
+            el("div", { className: "badge-row-end" }, [
+              el("span", { className: "badge badge-neutral", textContent: classificationLabel(scores.match_classification) }),
+              eligibilityBadge(elig.status, elig.is_expired),
+            ]),
+            el("div", { className: "muted conf-note", textContent: `Confidence: ${Math.round((scores.confidence_score || 0) * 100)}%` }),
           ]),
         ]),
-        el("div", { className: "muted", style: "margin-top:0.35rem", textContent: dimSummary }),
+        el("div", { className: "muted mt-1", textContent: dimSummary }),
         expList,
+        strengths.length
+          ? el("div", { className: "muted text-success", textContent: `Strengths: ${strengths.join(" • ")}` })
+          : null,
         missingSkills.length
-          ? el("div", { className: "muted", style: "color:var(--warn)", textContent: `Skill gaps: ${missingSkills.join(", ")}` })
-          : el("div", { className: "muted", style: "color:var(--success)", textContent: "No missing documented technical skills." }),
+          ? el("div", { className: "muted text-warn", textContent: `Skill gaps: ${missingSkills.join(", ")}` })
+          : el("div", { className: "muted text-success", textContent: "No missing documented technical skills." }),
+        recs.length
+          ? el("div", { className: "rec-box", textContent: `Next step: ${recs[0]}` })
+          : null,
         el("div", { className: "actions-row" }, [
-          el("button", { className: "btn btn-secondary btn-sm", textContent: "View Details", onClick: () => openOpportunityDetail(m.opportunity_id) }),
-          el("button", { className: "btn btn-primary btn-sm", textContent: "Save / Apply", onClick: () => trackApplication(m.opportunity_id, "applied") }),
-          opp.official_url
-            ? el("a", { className: "btn btn-secondary btn-sm", href: opp.official_url, target: "_blank", rel: "noopener noreferrer", textContent: "Official Link ↗" })
+          el("button", { className: "btn btn-secondary btn-sm", textContent: "View Details & Evidence", onClick: () => openOpportunityDetail(m.opportunity_id) }),
+          el("button", { className: "btn btn-primary btn-sm", textContent: "Track / Mark Applied", onClick: () => trackApplication(m.opportunity_id, "applied") }),
+          safeUrl
+            ? el("a", { className: "btn btn-secondary btn-sm", href: safeUrl, target: "_blank", rel: "noopener noreferrer", textContent: "Official Link ↗" })
             : null,
         ]),
       ]);
@@ -405,7 +472,7 @@ async function runSupervisorMatches() {
           ]),
           el("div", { className: "score-num", textContent: `${Math.round(s.alignment_score || 0)}%` }),
         ]),
-        el("p", { style: "margin:0.4rem 0 0", textContent: s.explanation || "" }),
+        el("p", { className: "sup-p", textContent: s.explanation || "" }),
       ]));
     }
   } catch (err) {
@@ -426,11 +493,12 @@ async function loadLabsAndProfessors() {
       labsBox.appendChild(el("div", { className: "card muted", textContent: "No laboratories recorded yet." }));
     } else {
       for (const lab of labs) {
+        const safeUrl = safeHttpUrl(lab.website);
         labsBox.appendChild(el("div", { className: "card" }, [
           el("strong", { textContent: lab.name }),
           el("div", { className: "muted", textContent: [lab.institution_name, `${lab.opportunity_count} linked opp(s)`].filter(Boolean).join(" • ") }),
           lab.research_areas?.length ? el("div", { className: "muted", textContent: `Areas: ${lab.research_areas.slice(0, 4).join(", ")}` }) : null,
-          lab.website ? el("div", { className: "actions-row" }, [el("a", { className: "btn btn-secondary btn-sm", href: lab.website, target: "_blank", rel: "noopener noreferrer", textContent: "Lab Website ↗" })]) : null,
+          safeUrl ? el("div", { className: "actions-row" }, [el("a", { className: "btn btn-secondary btn-sm", href: safeUrl, target: "_blank", rel: "noopener noreferrer", textContent: "Lab Website ↗" })]) : null,
         ]));
       }
     }
@@ -440,11 +508,12 @@ async function loadLabsAndProfessors() {
       profsBox.appendChild(el("div", { className: "card muted", textContent: "No supervisors extracted yet." }));
     } else {
       for (const p of profs) {
+        const safeUrl = safeHttpUrl(p.lab_website);
         profsBox.appendChild(el("div", { className: "card" }, [
           el("strong", { textContent: p.full_name }),
           el("div", { className: "muted", textContent: [p.institution_name, p.laboratory_name, `Status: ${p.accepting_status}`].filter(Boolean).join(" • ") }),
           p.research_areas?.length ? el("div", { className: "muted", textContent: `Areas: ${p.research_areas.slice(0, 4).join(", ")}` }) : null,
-          p.lab_website ? el("div", { className: "actions-row" }, [el("a", { className: "btn btn-secondary btn-sm", href: p.lab_website, target: "_blank", rel: "noopener noreferrer", textContent: "Official Page ↗" })]) : null,
+          safeUrl ? el("div", { className: "actions-row" }, [el("a", { className: "btn btn-secondary btn-sm", href: safeUrl, target: "_blank", rel: "noopener noreferrer", textContent: "Official Page ↗" })]) : null,
         ]));
       }
     }
@@ -486,6 +555,11 @@ async function loadProfile() {
     const ready = await api(`/users/${state.user.id}/matching-readiness`).catch(() => null);
     if (ready && ready.geographic_preferences) {
       document.getElementById("prof-regions").value = (ready.geographic_preferences.preferred_regions || []).join(", ");
+      const modes = ready.geographic_preferences.preferred_work_arrangements || [];
+      document.getElementById("prof-work-modes").value = modes[0] || "";
+    }
+    if (ready && ready.funding_requirements) {
+      document.getElementById("prof-funding-req").value = ready.funding_requirements.funding_requirement || "any";
     }
     const pct = p.profile_completion_pct != null ? Math.round(p.profile_completion_pct) : 0;
     document.getElementById("profile-readiness-box").textContent =
@@ -502,6 +576,7 @@ async function saveProfile(evt) {
     return;
   }
   const gradRaw = document.getElementById("prof-grad-year").value.trim();
+  const workMode = document.getElementById("prof-work-modes").value;
   const payload = {
     full_name: document.getElementById("prof-full-name").value.trim(),
     educational_level: document.getElementById("prof-level").value,
@@ -515,11 +590,12 @@ async function saveProfile(evt) {
     programming_languages: splitCsv(document.getElementById("prof-skills").value),
     research_topics: splitCsv(document.getElementById("prof-topics").value),
     preferred_regions: splitCsv(document.getElementById("prof-regions").value),
-    career_target: document.getElementById("prof-career-target").value,
+    preferred_work_arrangements: workMode ? [workMode] : [],
+    funding_requirement: document.getElementById("prof-funding-req").value,
   };
   try {
     await api(`/users/${state.user.id}/profile`, { method: "PATCH", body: JSON.stringify(payload) });
-    showBanner("Student profile saved. You can now run Personalised Matching.", "success");
+    showBanner("Student profile saved. Click 'My Matches' to run personalised matching.", "success");
     await loadProfile();
   } catch (err) {
     showBanner(`Profile update failed: ${err.message}`, "error");
@@ -584,11 +660,11 @@ async function loadApplications() {
     const apps = await api(`/users/${state.user.id}/applications`);
     container.innerHTML = "";
     if (!apps.length) {
-      container.appendChild(el("div", { className: "card muted", textContent: "No tracked applications yet." }));
+      container.appendChild(el("div", { className: "card muted", textContent: "No tracked applications yet. Save an opportunity from Browse or My Matches." }));
       return;
     }
     for (const a of apps) {
-      const sel = el("select", { style: "width:auto" }, [
+      const sel = el("select", { className: "w-auto" }, [
         "discovered", "researching", "eligible", "preparing", "contacted", "applied", "interviewing", "accepted", "rejected", "withdrawn",
       ].map((st) => {
         const opt = el("option", { value: st, textContent: st });
@@ -607,6 +683,7 @@ async function loadApplications() {
         }
       });
 
+      const safeUrl = safeHttpUrl(a.opportunity_url);
       container.appendChild(el("div", { className: "card" }, [
         el("div", { className: "opp-header" }, [
           el("div", {}, [
@@ -615,8 +692,8 @@ async function loadApplications() {
           ]),
           sel,
         ]),
-        a.opportunity_url
-          ? el("div", { className: "actions-row" }, [el("a", { className: "btn btn-secondary btn-sm", href: a.opportunity_url, target: "_blank", rel: "noopener noreferrer", textContent: "Application Portal ↗" })])
+        safeUrl
+          ? el("div", { className: "actions-row" }, [el("a", { className: "btn btn-secondary btn-sm", href: safeUrl, target: "_blank", rel: "noopener noreferrer", textContent: "Application Portal ↗" })])
           : null,
       ]));
     }
@@ -664,6 +741,12 @@ async function handleAuthSubmit(evt) {
     document.getElementById("auth-modal").classList.remove("open");
     showBanner(`Welcome, ${state.user.full_name || state.user.email}!`, "success");
     await loadProfile();
+    const activeTab = document.querySelector(".tab-btn.active");
+    if (activeTab && activeTab.dataset.tab === "applications") {
+      await loadApplications();
+    } else if (activeTab && activeTab.dataset.tab === "matches") {
+      await runOpportunityMatches();
+    }
   } catch (err) {
     errBox.textContent = err.message;
   }
@@ -692,6 +775,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("btn-run-matches").addEventListener("click", runOpportunityMatches);
   document.getElementById("btn-run-sup-matches").addEventListener("click", runSupervisorMatches);
   document.getElementById("btn-open-auth").addEventListener("click", () => openAuthModal("login"));
+  document.getElementById("btn-hero-register").addEventListener("click", () => openAuthModal("register"));
+  document.getElementById("btn-go-matches").addEventListener("click", () => switchTab("matches"));
   document.getElementById("btn-close-auth").addEventListener("click", () => document.getElementById("auth-modal").classList.remove("open"));
   document.getElementById("btn-mode-login").addEventListener("click", () => openAuthModal("login"));
   document.getElementById("btn-mode-register").addEventListener("click", () => openAuthModal("register"));
@@ -702,6 +787,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     state.user = null;
     sessionStorage.removeItem("rii_token");
     setAuthUI();
+    document.getElementById("profile-form").reset();
+    document.getElementById("profile-readiness-box").textContent = "Sign in to edit your profile.";
+    document.getElementById("matches-list").innerHTML = "";
+    document.getElementById("supervisor-matches-list").innerHTML = "";
+    document.getElementById("applications-list").innerHTML = "";
+    document.getElementById("export-preview").classList.add("hidden");
     showBanner("Signed out.", "info");
   });
   document.getElementById("btn-close-detail").addEventListener("click", () => document.getElementById("detail-modal").classList.remove("open"));

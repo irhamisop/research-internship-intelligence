@@ -275,8 +275,8 @@ def extract_opportunity(
         r"(\d{4}-\d{2}-\d{2}|"
         r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
         r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
-        r"\s+\d{1,2}(?:,?\s+\d{4})?|"
-        r"\d{1,2}\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+        r"\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?|"
+        r"\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
         r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
         r"(?:\s+\d{4})?)",
         text,
@@ -285,8 +285,8 @@ def extract_opportunity(
     app_deadline = deadline_match.group(1).strip() if deadline_match else None
     parsed_dl = parse_deadline_date(app_deadline)
     is_expired = False
-    if parsed_dl is not None and parsed_dl < datetime.now(UTC).date():
-        is_expired = True
+    if parsed_dl is not None:
+        is_expired = parsed_dl < datetime.now(UTC).date()
     elif any(
         kw in lower
         for kw in (
