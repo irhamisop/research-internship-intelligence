@@ -12,6 +12,8 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -40,7 +42,12 @@ from src.api.security import (
 from src.config import ProjectConfig, load_config
 from src.database.connection import DatabaseManager, get_database_manager
 from src.database.models import (
+    Application,
+    ApplicationStatus,
     FundingCategory,
+    Institution,
+    Laboratory,
+    Professor,
     RevokedToken,
     UserDocument,
     UserProfile,
@@ -98,6 +105,22 @@ class ScoringWeightsPayload(BaseModel):
 
 class AdminUserStatusPayload(BaseModel):
     is_active: bool
+
+
+class ApplicationCreatePayload(BaseModel):
+    opportunity_id: int | None = None
+    professor_id: int | None = None
+    institution_name: str | None = None
+    programme_name: str | None = None
+    opportunity_url: str | None = None
+    status: ApplicationStatus = ApplicationStatus.DISCOVERED
+    notes: str | None = None
+
+
+class ApplicationUpdatePayload(BaseModel):
+    status: ApplicationStatus | None = None
+    notes: str | None = None
+    final_result: str | None = None
 
 
 def create_app(
@@ -392,18 +415,27 @@ def create_app(
         work_arrangement: WorkArrangement | None = None,
         funding_category: FundingCategory | None = None,
         international_only: bool = False,
+        include_expired: bool = True,
+        laboratory_id: int | None = None,
+        professor_id: int | None = None,
         limit: int = Query(default=50, ge=1, le=200),
         session: Session = Depends(get_db),
     ) -> list[dict[str, Any]]:
-        opps = Repository(session).list_opportunities(
+        repo = Repository(session)
+        opps = repo.list_opportunities(
             discipline=discipline,
             region=region,
             country=country,
             work_arrangement=work_arrangement,
             funding_category=funding_category,
             international_only=international_only,
+            include_expired=include_expired,
+            laboratory_id=laboratory_id,
+            professor_id=professor_id,
             limit=limit,
         )
+        from src.matching.eligibility import is_opportunity_expired
+
         return [
             {
                 "id": o.id,
@@ -411,17 +443,74 @@ def create_app(
                 "programme_name": o.programme_name,
                 "discipline": o.discipline,
                 "disciplines": o.disciplines or [o.discipline],
+                "institution_id": o.institution_id,
+                "institution_name": o.institution.name if o.institution else None,
+                "laboratory_id": o.laboratory_id,
+                "laboratory_name": o.laboratory.name if o.laboratory else o.laboratory_name,
+                "professor_id": o.professor_id,
+                "supervisor_name": o.professor.full_name if o.professor else o.supervisor_name,
                 "region": o.region,
                 "country": o.country,
                 "work_arrangement": o.work_arrangement.value,
                 "open_to_international": o.open_to_international,
+                "undergraduate_eligible": o.undergraduate_eligible,
+                "graduate_eligible": o.graduate_eligible,
                 "funding_category": o.funding_category.value,
                 "monthly_stipend": o.monthly_stipend,
                 "currency": o.currency,
+                "application_deadline": o.application_deadline,
+                "duration_text": o.duration_text,
+                "required_skills": o.required_skills or [],
+                "is_expired": is_opportunity_expired(o),
                 "official_url": o.official_url,
                 "source_urls": o.source_urls or ([o.official_url] if o.official_url else []),
             }
             for o in opps
+        ]
+
+    @application.get("/laboratories")
+    def list_laboratories(
+        limit: int = Query(default=100, ge=1, le=200),
+        session: Session = Depends(get_db),
+    ) -> list[dict[str, Any]]:
+        labs = Repository(session).list_laboratories(limit=limit)
+        return [
+            {
+                "id": lab.id,
+                "institution_id": lab.institution_id,
+                "institution_name": lab.institution.name if lab.institution else None,
+                "name": lab.name,
+                "research_areas": lab.research_areas or [],
+                "website": lab.website,
+                "accepts_undergraduates_evidence": lab.accepts_undergraduates_evidence,
+                "opportunity_count": len(lab.opportunities or []),
+                "professor_count": len(lab.professors or []),
+            }
+            for lab in labs
+        ]
+
+    @application.get("/professors")
+    def list_professors(
+        limit: int = Query(default=100, ge=1, le=200),
+        session: Session = Depends(get_db),
+    ) -> list[dict[str, Any]]:
+        profs = Repository(session).list_professors(limit=limit)
+        return [
+            {
+                "id": prof.id,
+                "institution_id": prof.institution_id,
+                "institution_name": prof.institution.name if prof.institution else None,
+                "laboratory_id": prof.laboratory_id,
+                "laboratory_name": prof.laboratory.name if prof.laboratory else None,
+                "full_name": prof.full_name,
+                "department": prof.department,
+                "research_areas": prof.research_areas or [],
+                "lab_website": prof.lab_website,
+                "official_contact_url": prof.official_contact_url,
+                "accepting_status": prof.accepting_status,
+                "undergrad_supervision_evidence": prof.undergrad_supervision_evidence,
+            }
+            for prof in profs
         ]
 
     @application.get("/sources")
@@ -952,6 +1041,162 @@ def create_app(
             }
             for m in matches
         ]
+
+    # ------------------------------------------------------------------
+    # Student Application Tracking (Discover -> Match -> Apply)
+    # ------------------------------------------------------------------
+    @application.get("/users/{user_id}/applications")
+    def list_user_applications(
+        user_id: int,
+        current_user: UserProfile = Depends(get_current_user),
+        session: Session = Depends(get_db),
+    ) -> list[dict[str, Any]]:
+        verify_user_access(user_id, current_user)
+        apps = Repository(session).list_applications(user_id)
+        return [
+            {
+                "id": a.id,
+                "user_id": a.user_profile_id,
+                "opportunity_id": a.opportunity_id,
+                "professor_id": a.professor_id,
+                "institution_name": a.institution_name,
+                "programme_name": a.programme_name,
+                "opportunity_url": a.opportunity_url,
+                "deadline": a.deadline,
+                "funding_summary": a.funding_summary,
+                "required_documents": a.required_documents or [],
+                "status": a.status.value,
+                "notes": a.notes,
+                "final_result": a.final_result,
+                "updated_at": a.updated_at.isoformat(),
+            }
+            for a in apps
+        ]
+
+    @application.post("/users/{user_id}/applications", status_code=201)
+    def create_user_application(
+        user_id: int,
+        payload: ApplicationCreatePayload,
+        current_user: UserProfile = Depends(get_current_user),
+        session: Session = Depends(get_db),
+    ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
+        repo = Repository(session)
+        user = repo.get_user_profile(user_id)
+        if user is None:
+            raise HTTPException(status_code=404, detail="User profile not found")
+
+        opp = repo.get_opportunity(payload.opportunity_id) if payload.opportunity_id else None
+        if payload.opportunity_id is not None and opp is None:
+            raise HTTPException(status_code=404, detail="Opportunity not found")
+
+        # Return existing tracked application for the same opportunity instead of duplicating
+        if opp is not None:
+            existing = next(
+                (a for a in repo.list_applications(user_id) if a.opportunity_id == opp.id),
+                None,
+            )
+            if existing is not None:
+                if payload.status != ApplicationStatus.DISCOVERED:
+                    existing.status = payload.status
+                if payload.notes:
+                    existing.notes = payload.notes
+                session.flush()
+                return {
+                    "id": existing.id,
+                    "opportunity_id": existing.opportunity_id,
+                    "institution_name": existing.institution_name,
+                    "programme_name": existing.programme_name,
+                    "opportunity_url": existing.opportunity_url,
+                    "deadline": existing.deadline,
+                    "status": existing.status.value,
+                    "notes": existing.notes,
+                    "updated_at": existing.updated_at.isoformat(),
+                }
+
+        inst_name = (
+            (opp.institution.name if opp and opp.institution else None)
+            or payload.institution_name
+            or "Research Institution"
+        )
+        prog_name = (opp.title if opp else None) or payload.programme_name
+        if not prog_name:
+            raise HTTPException(status_code=400, detail="Provide opportunity_id or programme_name")
+
+        funding_summary = None
+        if opp is not None:
+            funding_summary = f"Category {opp.funding_category.value}"
+            if opp.monthly_stipend:
+                funding_summary += f" ({opp.monthly_stipend} {opp.currency or ''}/month)".rstrip()
+
+        app_record = repo.add_application(
+            Application(
+                user_profile_id=user_id,
+                opportunity_id=opp.id if opp else None,
+                professor_id=payload.professor_id or (opp.professor_id if opp else None),
+                institution_name=inst_name,
+                programme_name=prog_name,
+                opportunity_url=(opp.official_url if opp else None) or payload.opportunity_url,
+                deadline=opp.application_deadline if opp else None,
+                funding_summary=funding_summary,
+                required_documents=(opp.required_documents or []) if opp else [],
+                status=payload.status,
+                notes=payload.notes,
+            )
+        )
+        return {
+            "id": app_record.id,
+            "opportunity_id": app_record.opportunity_id,
+            "institution_name": app_record.institution_name,
+            "programme_name": app_record.programme_name,
+            "opportunity_url": app_record.opportunity_url,
+            "deadline": app_record.deadline,
+            "status": app_record.status.value,
+            "notes": app_record.notes,
+            "updated_at": app_record.updated_at.isoformat(),
+        }
+
+    @application.patch("/users/{user_id}/applications/{app_id}")
+    def update_user_application(
+        user_id: int,
+        app_id: int,
+        payload: ApplicationUpdatePayload,
+        current_user: UserProfile = Depends(get_current_user),
+        session: Session = Depends(get_db),
+    ) -> dict[str, Any]:
+        verify_user_access(user_id, current_user)
+        repo = Repository(session)
+        app_record = repo.get_application(app_id)
+        if app_record is None or app_record.user_profile_id != user_id:
+            raise HTTPException(status_code=404, detail="Application not found")
+        if payload.status is not None:
+            app_record.status = payload.status
+        if payload.notes is not None:
+            app_record.notes = payload.notes
+        if payload.final_result is not None:
+            app_record.final_result = payload.final_result
+        session.flush()
+        return {
+            "id": app_record.id,
+            "opportunity_id": app_record.opportunity_id,
+            "institution_name": app_record.institution_name,
+            "programme_name": app_record.programme_name,
+            "status": app_record.status.value,
+            "notes": app_record.notes,
+            "final_result": app_record.final_result,
+            "updated_at": app_record.updated_at.isoformat(),
+        }
+
+    # ------------------------------------------------------------------
+    # Frontend Static Web Application (Single-Origin Beta UI)
+    # ------------------------------------------------------------------
+    frontend_dir = cfg.root_dir / "frontend"
+    if frontend_dir.exists() and (frontend_dir / "index.html").exists():
+        application.mount("/static", StaticFiles(directory=str(frontend_dir)), name="static")
+
+        @application.get("/", include_in_schema=False)
+        def frontend_index() -> FileResponse:
+            return FileResponse(str(frontend_dir / "index.html"))
 
     return application
 

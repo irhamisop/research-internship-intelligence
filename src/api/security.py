@@ -110,7 +110,14 @@ class SecurityHeadersAndRateLimitMiddleware(BaseHTTPMiddleware):
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
-        response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
-        if request.url.path.startswith("/auth/") or request.url.path.startswith("/users/"):
+        path = request.url.path
+        if path in ("/", "/app") or path.startswith("/static/"):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; style-src 'self'; "
+                "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+            )
+        else:
+            response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+        if path.startswith("/auth/") or path.startswith("/users/"):
             response.headers["Cache-Control"] = "no-store"
         return response

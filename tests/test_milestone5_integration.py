@@ -1,0 +1,240 @@
+"""End-to-end Milestone 5.0 and full-product integration tests (API + Frontend + Student Journey)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from src.api.main import create_app
+from src.config import AppSettings, load_config
+from src.database.connection import DatabaseManager
+from src.database.models import FundingCategory, Institution, Laboratory, Opportunity, Professor
+from src.database.repository import Repository
+
+
+def _setup_app(tmp_path: Path):
+    db_url = f"sqlite:///{(tmp_path / 'beta_e2e.db').as_posix()}"
+    cfg = load_config(
+        settings=AppSettings(
+            RII_DATABASE_URL=db_url,
+            RII_ENV="test",
+            RII_JWT_SECRET="beta-e2e-test-secret-key-32-chars!!",
+            RII_RATE_LIMIT_ENABLED=False,
+        )
+    )
+    manager = DatabaseManager(db_url)
+    manager.create_tables()
+
+    with manager.session_scope() as session:
+        repo = Repository(session)
+        inst, _ = repo.upsert_institution(Institution(name="ETH Zurich", country="Switzerland", region="Europe"))
+        lab, _ = repo.upsert_laboratory(
+            Laboratory(
+                institution_id=inst.id,
+                name="Autonomous Systems Lab",
+                research_areas=["Robotics", "SLAM", "Autonomous Drones"],
+                website="https://asl.ethz.ch/",
+                accepts_undergraduates_evidence="Summer undergraduate research projects.",
+            )
+        )
+        prof, _ = repo.upsert_professor(
+            Professor(
+                institution_id=inst.id,
+                laboratory_id=lab.id,
+                full_name="Roland Siegwart",
+                research_areas=["Robotics", "Autonomous Systems", "Computer Vision"],
+                lab_website="https://asl.ethz.ch/",
+                accepting_status="accepting_documented",
+            )
+        )
+        opp_active, _ = repo.upsert_opportunity(
+            Opportunity(
+                institution_id=inst.id,
+                laboratory_id=lab.id,
+                professor_id=prof.id,
+                title="ETH Robotics Summer Fellowship",
+                discipline="Robotics",
+                disciplines=["Robotics", "Artificial Intelligence", "Computer Science"],
+                official_url="https://asl.ethz.ch/summer-fellowship",
+                country="Switzerland",
+                region="Europe",
+                open_to_international=True,
+                undergraduate_eligible=True,
+                graduate_eligible=True,
+                funding_category=FundingCategory.A,
+                monthly_stipend=2000.0,
+                currency="CHF",
+                required_skills=["Python", "C++", "ROS2", "PyTorch"],
+                application_deadline="2027-02-15",
+                source_type="official",
+                confidence_score=0.92,
+            )
+        )
+        opp_expired, _ = repo.upsert_opportunity(
+            Opportunity(
+                institution_id=inst.id,
+                title="Expired 2022 Archive Programme",
+                discipline="Computer Science",
+                disciplines=["Computer Science"],
+                official_url="https://ethz.ch/expired-2022",
+                country="Switzerland",
+                region="Europe",
+                open_to_international=True,
+                undergraduate_eligible=True,
+                funding_category=FundingCategory.D,
+                application_deadline="2022-01-15",
+                is_expired=True,
+                source_type="official",
+                confidence_score=0.85,
+            )
+        )
+        active_id = opp_active.id
+        expired_id = opp_expired.id
+
+    app = create_app(config=cfg, db_manager=manager)
+    return app, active_id, expired_id
+
+
+def test_frontend_serving_and_csp_headers(tmp_path: Path) -> None:
+    app, _active_id, _expired_id = _setup_app(tmp_path)
+    with TestClient(app) as client:
+        index_resp = client.get("/")
+        assert index_resp.status_code == 200
+        assert "Research Internship Intelligence" in index_resp.text
+        assert "script-src 'self'" in index_resp.headers["Content-Security-Policy"]
+
+        js_resp = client.get("/static/app.js")
+        assert js_resp.status_code == 200
+        css_resp = client.get("/static/styles.css")
+        assert css_resp.status_code == 200
+
+        # API routes keep strict default-src 'none'
+        health_resp = client.get("/health")
+        assert health_resp.status_code == 200
+        assert health_resp.headers["Content-Security-Policy"] == "default-src 'none'; frame-ancestors 'none'"
+
+
+def test_complete_student_journey_register_profile_match_explain_apply(tmp_path: Path) -> None:
+    app, active_id, expired_id = _setup_app(tmp_path)
+    with TestClient(app) as client:
+        # 1. Register student
+        reg = client.post(
+            "/auth/register",
+            json={
+                "email": "student.beta@university.edu",
+                "password": "StrongPassword123!",
+                "full_name": "Ada Student",
+                "educational_level": "undergraduate",
+            },
+        )
+        assert reg.status_code == 201
+        token = reg.json()["access_token"]
+        user_id = reg.json()["user"]["id"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # 2. Update student profile with skills, disciplines, and preferences
+        upd = client.patch(
+            f"/users/{user_id}/profile",
+            headers=headers,
+            json={
+                "institution": "RIT",
+                "degree": "BSc Robotics Engineering",
+                "country_of_residence": "India",
+                "nationality": "Indian",
+                "disciplines_of_interest": ["Robotics", "Artificial Intelligence"],
+                "programming_languages": ["Python", "C++"],
+                "research_topics": ["Autonomous Drones", "SLAM"],
+                "preferred_regions": ["Europe"],
+            },
+        )
+        assert upd.status_code == 200
+        assert "Python" in upd.json()["technical_competency"]["standardized_skills"]
+
+        # 3. Browse stored opportunities (multi-discipline & include_expired=false)
+        browse = client.get("/opportunities", params={"discipline": "Artificial Intelligence", "include_expired": "false"})
+        assert browse.status_code == 200
+        opps = browse.json()
+        assert len(opps) == 1
+        assert opps[0]["id"] == active_id
+        assert opps[0]["laboratory_name"] == "Autonomous Systems Lab"
+        assert opps[0]["supervisor_name"] == "Roland Siegwart"
+
+        # 4. Inspect opportunity detail with linked lab, supervisor, and funding breakdown
+        detail = client.get(f"/opportunities/{active_id}")
+        assert detail.status_code == 200
+        d = detail.json()
+        assert d["laboratory"]["name"] == "Autonomous Systems Lab"
+        assert d["professor"]["full_name"] == "Roland Siegwart"
+        assert d["funding_breakdown"]["category"] == "A"
+
+        # 5. Browse /laboratories and /professors endpoints
+        assert len(client.get("/laboratories").json()) == 1
+        assert len(client.get("/professors").json()) == 1
+
+        # 6. Run matching against DB (excluding expired)
+        matches = client.post(
+            f"/users/{user_id}/matches/run",
+            headers=headers,
+            json={"include_expired": False, "prioritize_eligible": True},
+        )
+        assert matches.status_code == 200
+        results = matches.json()["matches"]
+        assert len(results) == 1
+        m = results[0]
+        assert m["opportunity_id"] == active_id
+        assert m["eligibility"]["status"] in ("eligible", "likely_eligible")
+        assert m["scores"]["overall_score"] > 0
+        assert len(m["explanations"]) >= 1
+        # Missing skills (ROS2, PyTorch) surfaced as skill gaps
+        missing_lower = {s.lower() for s in m["skill_gaps"]["missing_technical_skills"]}
+        assert "ros2" in missing_lower or "pytorch" in missing_lower
+
+        # Expired opportunity is flagged when included
+        with_exp = client.post(
+            f"/users/{user_id}/matches/run",
+            headers=headers,
+            json={"include_expired": True},
+        )
+        exp_item = next(r for r in with_exp.json()["matches"] if r["opportunity_id"] == expired_id)
+        assert exp_item["eligibility"]["is_expired"] is True
+        assert exp_item["eligibility"]["status"] == "ineligible"
+
+        # 7. Run supervisor/lab matching
+        sup_matches = client.post(f"/users/{user_id}/supervisor-matches/run", headers=headers)
+        assert sup_matches.status_code == 200
+        assert len(sup_matches.json()["matches"]) >= 1
+
+        # 8. Save & update application status (Apply workflow)
+        created_app = client.post(
+            f"/users/{user_id}/applications",
+            headers=headers,
+            json={"opportunity_id": active_id, "status": "researching"},
+        )
+        assert created_app.status_code == 201
+        app_id = created_app.json()["id"]
+
+        updated_app = client.patch(
+            f"/users/{user_id}/applications/{app_id}",
+            headers=headers,
+            json={"status": "applied", "notes": "Submitted statement of purpose."},
+        )
+        assert updated_app.status_code == 200
+        assert updated_app.json()["status"] == "applied"
+
+        apps_list = client.get(f"/users/{user_id}/applications", headers=headers)
+        assert apps_list.status_code == 200
+        assert len(apps_list.json()) == 1
+
+        # 9. Verify ownership protection on applications
+        other = client.post(
+            "/auth/register",
+            json={
+                "email": "other.student@university.edu",
+                "password": "OtherPassword123!",
+                "full_name": "Other Student",
+                "educational_level": "masters",
+            },
+        )
+        other_headers = {"Authorization": f"Bearer {other.json()['access_token']}"}
+        assert client.get(f"/users/{user_id}/applications", headers=other_headers).status_code == 403

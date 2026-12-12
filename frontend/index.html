@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Research Internship Intelligence (RII)</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Research Internship Intelligence (RII)</h1>
+      <small>Evidence-backed research internships, funding, labs, and skill-based matching</small>
+    </div>
+    <div class="topbar-right">
+      <span id="db-stats-pill" class="pill">Loading database...</span>
+      <span id="auth-user-pill" class="pill">Guest mode</span>
+      <button id="btn-open-auth" class="btn btn-secondary btn-sm">Sign In / Register</button>
+      <button id="btn-logout" class="btn btn-danger btn-sm hidden">Sign Out</button>
+    </div>
+  </header>
+
+  <nav class="nav-tabs" aria-label="Primary navigation">
+    <button class="tab-btn active" data-tab="opportunities">Browse Opportunities</button>
+    <button class="tab-btn" data-tab="matches">My Matches</button>
+    <button class="tab-btn" data-tab="supervisors">Labs &amp; Supervisors</button>
+    <button class="tab-btn" data-tab="profile">Student Profile</button>
+    <button class="tab-btn" data-tab="applications">My Applications</button>
+  </nav>
+
+  <main class="container">
+    <div id="global-banner" class="status-banner" role="status"></div>
+
+    <!-- Browse Opportunities -->
+    <section id="tab-opportunities" class="panel active">
+      <div class="card">
+        <div class="toolbar">
+          <div class="form-row" style="margin-bottom:0">
+            <label for="filter-discipline">Discipline</label>
+            <select id="filter-discipline">
+              <option value="">All disciplines</option>
+            </select>
+          </div>
+          <div class="form-row" style="margin-bottom:0">
+            <label for="filter-region">Region</label>
+            <select id="filter-region">
+              <option value="">All regions</option>
+              <option value="Europe">Europe</option>
+              <option value="North America">North America</option>
+              <option value="Asia">Asia</option>
+              <option value="Middle East">Middle East</option>
+            </select>
+          </div>
+          <div class="form-row" style="margin-bottom:0">
+            <label for="filter-funding">Funding Category</label>
+            <select id="filter-funding">
+              <option value="">Any funding</option>
+              <option value="A">A — Fully Funded</option>
+              <option value="B">B — Funded Research</option>
+              <option value="C">C — Partially Funded</option>
+              <option value="D">D — Paid Stipend</option>
+              <option value="G">G — Unknown / Unspecified</option>
+            </select>
+          </div>
+          <div class="form-row" style="margin-bottom:0">
+            <label for="filter-intl">Eligibility</label>
+            <select id="filter-intl">
+              <option value="false">All programmes</option>
+              <option value="true">Open to international only</option>
+            </select>
+          </div>
+          <div class="form-row" style="margin-bottom:0">
+            <label for="filter-expired">Deadline status</label>
+            <select id="filter-expired">
+              <option value="true">Include all</option>
+              <option value="false">Active / non-expired only</option>
+            </select>
+          </div>
+          <div>
+            <button id="btn-apply-opp-filters" class="btn btn-primary" style="width:100%">Filter Database</button>
+          </div>
+        </div>
+      </div>
+      <div id="opportunities-list"></div>
+    </section>
+
+    <!-- My Matches -->
+    <section id="tab-matches" class="panel">
+      <div class="card">
+        <div class="opp-header">
+          <div>
+            <h2 style="margin:0 0 0.25rem">Personalised Skill &amp; Eligibility Matching</h2>
+            <p class="muted" style="margin:0">Compares your stored profile against verified opportunities in the RII database (no live web search).</p>
+          </div>
+          <div class="actions-row" style="margin-top:0">
+            <select id="match-include-expired" style="width:auto">
+              <option value="false">Active opportunities only</option>
+              <option value="true">Include expired</option>
+            </select>
+            <button id="btn-run-matches" class="btn btn-primary">Run Opportunity Matching</button>
+            <button id="btn-run-sup-matches" class="btn btn-secondary">Match Labs &amp; Supervisors</button>
+          </div>
+        </div>
+      </div>
+      <div id="matches-list"></div>
+      <div id="supervisor-matches-list"></div>
+    </section>
+
+    <!-- Labs & Supervisors -->
+    <section id="tab-supervisors" class="panel">
+      <div class="grid-2">
+        <div>
+          <h2 style="margin-top:0">Research Laboratories</h2>
+          <div id="labs-list"></div>
+        </div>
+        <div>
+          <h2 style="margin-top:0">Supervisors &amp; Faculty</h2>
+          <div id="professors-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Student Profile -->
+    <section id="tab-profile" class="panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2 style="margin-top:0">Student Academic &amp; Skill Profile</h2>
+          <div id="profile-readiness-box" class="muted" style="margin-bottom:0.8rem"></div>
+          <form id="profile-form">
+            <div class="grid-2">
+              <div class="form-row">
+                <label for="prof-full-name">Full Name</label>
+                <input id="prof-full-name" required />
+              </div>
+              <div class="form-row">
+                <label for="prof-level">Academic Level</label>
+                <select id="prof-level" required>
+                  <option value="undergraduate">Undergraduate</option>
+                  <option value="masters">Master's</option>
+                  <option value="phd">PhD</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <label for="prof-university">University / Institution</label>
+                <input id="prof-university" placeholder="e.g., ETH Zurich / RIT" />
+              </div>
+              <div class="form-row">
+                <label for="prof-degree">Degree &amp; Major</label>
+                <input id="prof-degree" placeholder="e.g., BSc Computer Science" />
+              </div>
+              <div class="form-row">
+                <label for="prof-gpa">GPA (optional)</label>
+                <input id="prof-gpa" placeholder="e.g., 3.8/4.0" />
+              </div>
+              <div class="form-row">
+                <label for="prof-grad-year">Expected Graduation Year</label>
+                <input id="prof-grad-year" type="number" min="2024" max="2035" placeholder="2027" />
+              </div>
+              <div class="form-row">
+                <label for="prof-country">Country of Residence</label>
+                <input id="prof-country" placeholder="e.g., India" />
+              </div>
+              <div class="form-row">
+                <label for="prof-nationality">Nationality</label>
+                <input id="prof-nationality" placeholder="e.g., Indian" />
+              </div>
+            </div>
+            <div class="form-row">
+              <label for="prof-disciplines">Preferred Disciplines (comma-separated)</label>
+              <input id="prof-disciplines" placeholder="Computer Science, Robotics, Artificial Intelligence" />
+            </div>
+            <div class="form-row">
+              <label for="prof-skills">Technical Skills (comma-separated)</label>
+              <input id="prof-skills" placeholder="Python, PyTorch, C++, ROS2, CAD" />
+            </div>
+            <div class="form-row">
+              <label for="prof-topics">Research Interests &amp; Topics (comma-separated)</label>
+              <input id="prof-topics" placeholder="autonomous systems, machine learning, aerodynamics" />
+            </div>
+            <div class="grid-2">
+              <div class="form-row">
+                <label for="prof-regions">Preferred Regions (comma-separated)</label>
+                <input id="prof-regions" placeholder="Europe, North America" />
+              </div>
+              <div class="form-row">
+                <label for="prof-career-target">Funding / Career Target</label>
+                <select id="prof-career-target">
+                  <option value="both">Funded or Paid Research</option>
+                  <option value="funded_only">Funded / Stipend Required</option>
+                  <option value="academic_research">Academic Research Focus</option>
+                </select>
+              </div>
+            </div>
+            <div class="actions-row">
+              <button type="submit" class="btn btn-primary">Save Profile</button>
+            </div>
+          </form>
+        </div>
+
+        <div>
+          <div class="card">
+            <h2 style="margin-top:0">Upload CV / Resume</h2>
+            <p class="muted">Upload a `.txt`, `.pdf`, or `.docx` CV to extract skills and academic details into your profile.</p>
+            <div class="form-row">
+              <label for="cv-file-input">Choose CV file</label>
+              <input id="cv-file-input" type="file" accept=".txt,.md,.pdf,.docx" />
+            </div>
+            <button id="btn-upload-cv" class="btn btn-secondary">Upload &amp; Extract CV</button>
+            <div id="cv-upload-result" class="muted" style="margin-top:0.75rem"></div>
+          </div>
+
+          <div class="card">
+            <h2 style="margin-top:0">Privacy &amp; Matching Controls</h2>
+            <p class="muted">Manage whether your profile participates in matching or stores raw CV text.</p>
+            <div class="actions-row">
+              <button id="btn-export-data" class="btn btn-secondary btn-sm">Export My Data (JSON)</button>
+            </div>
+            <pre id="export-preview" class="muted hidden" style="white-space:pre-wrap;font-size:0.78rem;margin-top:0.6rem"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- My Applications -->
+    <section id="tab-applications" class="panel">
+      <div class="card">
+        <div class="opp-header">
+          <div>
+            <h2 style="margin:0 0 0.25rem">Tracked Applications</h2>
+            <p class="muted" style="margin:0">Save opportunities from Browse or My Matches and update your application status.</p>
+          </div>
+          <button id="btn-refresh-apps" class="btn btn-secondary btn-sm">Refresh</button>
+        </div>
+      </div>
+      <div id="applications-list"></div>
+    </section>
+  </main>
+
+  <!-- Auth Modal -->
+  <div id="auth-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <div class="modal" style="max-width:460px">
+      <div class="opp-header" style="margin-bottom:0.75rem">
+        <h2 id="auth-modal-title" style="margin:0">Student Account</h2>
+        <button id="btn-close-auth" class="btn btn-secondary btn-sm">Close</button>
+      </div>
+      <div class="actions-row" style="margin-bottom:1rem">
+        <button id="btn-mode-login" class="btn btn-primary btn-sm">Sign In</button>
+        <button id="btn-mode-register" class="btn btn-secondary btn-sm">Create Account</button>
+      </div>
+      <form id="auth-form">
+        <div id="register-only-fields" class="hidden">
+          <div class="form-row">
+            <label for="auth-name">Full Name</label>
+            <input id="auth-name" placeholder="Ada Lovelace" />
+          </div>
+          <div class="form-row">
+            <label for="auth-level">Educational Level</label>
+            <select id="auth-level">
+              <option value="undergraduate">Undergraduate</option>
+              <option value="masters">Master's</option>
+              <option value="phd">PhD</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="auth-email">Email</label>
+          <input id="auth-email" type="email" required placeholder="student@university.edu" />
+        </div>
+        <div class="form-row">
+          <label for="auth-password">Password</label>
+          <input id="auth-password" type="password" required minlength="8" placeholder="At least 8 characters" />
+        </div>
+        <div id="auth-error" class="muted" style="color:var(--danger);margin-bottom:0.6rem"></div>
+        <button id="btn-auth-submit" type="submit" class="btn btn-primary" style="width:100%">Sign In</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Opportunity Detail Modal -->
+  <div id="detail-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+    <div class="modal">
+      <div class="opp-header" style="margin-bottom:0.75rem">
+        <h2 id="detail-title" style="margin:0">Opportunity Details</h2>
+        <button id="btn-close-detail" class="btn btn-secondary btn-sm">Close</button>
+      </div>
+      <div id="detail-body"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
